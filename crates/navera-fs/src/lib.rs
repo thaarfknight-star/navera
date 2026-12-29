@@ -479,7 +479,7 @@ pub fn compress_to_zip(src_path: &str, dest_zip: &str) -> Result<String, String>
             if rel.as_os_str().is_empty() {
                 continue;
             }
-            let rel_str = rel.to_string_lossy().replace('\', "/");
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
             if p.is_dir() {
                 zip.add_directory(rel_str, opts).map_err(|e| e.to_string())?;
             } else {
