@@ -45,12 +45,16 @@ import {
   createFolder,
   DEFAULT_CONFIG,
   deleteToTrash,
+  getIndexStats,
   getSpecialFolders,
+  indexAllDrives,
   listDir,
   listDrives,
   loadConfig,
   moveItem,
   onDirChanged,
+  onIndexReady,
+  onNavigate,
   openNative,
   openTerminal,
   readPreview,
@@ -71,6 +75,7 @@ import type {
   DriveInfo,
   FileEntry,
   FilePreview,
+  IndexStats,
   NaveraConfig,
   SearchResponse,
   SortDir,
@@ -155,6 +160,8 @@ export default function App() {
   const [filterText, setFilterText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResp, setSearchResp] = useState<SearchResponse | null>(null);
+  const [indexStats, setIndexStats] = useState<IndexStats | null>(null);
+  const [reindexing, setReindexing] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -252,6 +259,7 @@ export default function App() {
   useEffect(() => {
     loadConfig().then(setConfig).catch(() => {});
     getSpecialFolders().then(setSpecialFolders).catch(() => {});
+    getIndexStats().then(setIndexStats).catch(() => {});
     listDrives().then((d) => {
       setDrives(d);
       if (d.length > 0) {
@@ -321,6 +329,23 @@ export default function App() {
       )
     );
   }, [activeTab?.id]);
+
+  useEffect(() => {
+    let unNav: (() => void) | null = null;
+    let unIdx: (() => void) | null = null;
+    onNavigate((targetPath) => {
+      navigateTo(targetPath);
+    }).then((fn) => {
+      unNav = fn;
+    });
+    onIndexReady((s) => setIndexStats(s)).then((fn) => {
+      unIdx = fn;
+    });
+    return () => {
+      if (unNav) unNav();
+      if (unIdx) unIdx();
+    };
+  }, [navigateTo]);
 
   const startRename = useCallback((item: FileEntry) => {
     setRenamingPath(item.path);
@@ -1235,6 +1260,32 @@ export default function App() {
                   <span className="font-mono text-[10px] opacity-60 truncate max-w-[220px]">{m.parent}</span>
                 </div>
               ))}
+            </div>
+            <div className="flex items-center justify-between px-4 py-2 text-[10.5px]" style={{ borderTop: '1px solid var(--border)', color: 'var(--text-muted)' }}>
+              <div className="flex items-center gap-2">
+                <span className="px-1.5 py-0.5 rounded font-mono uppercase text-[9.5px]" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
+                  {indexStats?.source === 'ntfs-mft' ? 'NTFS MFT' : indexStats?.source ?? 'INDEX'}
+                </span>
+                <span className="font-mono">{(indexStats?.totalIndexed ?? searchResp?.totalIndexed ?? 0).toLocaleString()} items</span>
+                <button
+                  disabled={reindexing}
+                  onClick={async () => {
+                    setReindexing(true);
+                    try {
+                      const s = await indexAllDrives();
+                      setIndexStats(s);
+                      notify(`Indexed ${s.totalIndexed.toLocaleString()} items (${s.source})`);
+                    } finally {
+                      setReindexing(false);
+                    }
+                  }}
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-white/10 disabled:opacity-40"
+                >
+                  <RefreshCw className={`w-3 h-3 ${reindexing ? 'animate-spin' : ''}`} />
+                  <span>Re-index</span>
+                </button>
+              </div>
+              <span className="font-mono text-[10px]">Global: Alt+Space · ext:rs</span>
             </div>
           </div>
         </div>

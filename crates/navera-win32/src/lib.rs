@@ -146,3 +146,42 @@ pub fn show_properties(path: &str) -> Result<(), String> {
         Ok(())
     }
 }
+
+/// Spawns a lightweight Win32 message-loop thread listening for global `Alt+Space`
+/// and invokes `on_trigger` whenever the shortcut is pressed anywhere in Windows.
+pub fn start_global_alt_space_listener<F>(on_trigger: F)
+where
+    F: Fn() + Send + 'static,
+{
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            RegisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_SPACE,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+
+        std::thread::spawn(move || {
+            const HOTKEY_ID: i32 = 0x4E56; // 'NV'
+            let registered = unsafe {
+                RegisterHotKey(None, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32)
+            };
+            if registered.is_err() {
+                return;
+            }
+            let mut msg = MSG::default();
+            loop {
+                let status = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+                if status.0 <= 0 {
+                    break;
+                }
+                if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_ID {
+                    on_trigger();
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on_trigger;
+    }
+}

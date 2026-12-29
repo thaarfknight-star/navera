@@ -1,3 +1,5 @@
+mod ntfs_usn;
+
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Instant;
@@ -16,6 +18,15 @@ pub struct IndexedEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct IndexStats {
+    pub total_indexed: usize,
+    pub source: String, // "ntfs-mft" | "walk-fallback" | "mixed" | "empty"
+    pub volumes: Vec<String>,
+    pub last_elapsed_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SearchResponse {
     pub query: String,
     pub elapsed_ms: f64,
@@ -27,6 +38,9 @@ pub struct SearchResponse {
 pub struct MftIndex {
     entries: Vec<IndexedEntry>,
     excludes: Vec<String>,
+    source: String,
+    volumes: Vec<String>,
+    last_elapsed_ms: f64,
 }
 
 impl Default for MftIndex {
@@ -38,7 +52,12 @@ impl Default for MftIndex {
                 "target".into(),
                 ".git".into(),
                 "$Recycle.Bin".into(),
+                "System Volume Information".into(),
+                "WinSxS".into(),
             ],
+            source: "empty".into(),
+            volumes: Vec::new(),
+            last_elapsed_ms: 0.0,
         }
     }
 }
@@ -52,12 +71,81 @@ impl MftIndex {
         self.entries.is_empty()
     }
 
+    pub fn stats(&self) -> IndexStats {
+        IndexStats {
+            total_indexed: self.entries.len(),
+            source: self.source.clone(),
+            volumes: self.volumes.clone(),
+            last_elapsed_ms: self.last_elapsed_ms,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.volumes.clear();
+        self.source = "empty".into();
+        self.last_elapsed_ms = 0.0;
+    }
+
+    /// Indexes a Windows drive letter via raw NTFS MFT/USN Journal when elevated,
+    /// automatically falling back to fast filtered directory traversal otherwise.
+    pub fn index_volume(&mut self, drive_letter: char, max_entries: usize) -> (usize, bool) {
+        let upper = drive_letter.to_ascii_uppercase();
+        if let Ok(mft_entries) = ntfs_usn::enumerate_ntfs_volume(upper, max_entries) {
+            let count = mft_entries.len();
+            self.entries.extend(mft_entries);
+            let vol = format!("{upper}:");
+            if !self.volumes.contains(&vol) {
+                self.volumes.push(vol);
+            }
+            return (count, true);
+        }
+
+        let root_str = format!("{upper}:\\");
+        let count = self.index_directory(Path::new(&root_str), max_entries);
+        let vol = format!("{upper}:");
+        if !self.volumes.contains(&vol) {
+            self.volumes.push(vol);
+        }
+        (count, false)
+    }
+
+    /// Rebuilds the entire index across the provided Windows drive letters.
+    pub fn index_all_drives(&mut self, drive_letters: &[char], max_per_drive: usize) -> IndexStats {
+        let start = Instant::now();
+        self.clear();
+        let mut mft_hits = 0usize;
+        let mut walk_hits = 0usize;
+
+        for &letter in drive_letters {
+            let (_count, used_mft) = self.index_volume(letter, max_per_drive);
+            if used_mft {
+                mft_hits += 1;
+            } else {
+                walk_hits += 1;
+            }
+        }
+
+        self.source = match (mft_hits, walk_hits) {
+            (0, 0) => "empty".into(),
+            (_, 0) => "ntfs-mft".into(),
+            (0, _) => "walk-fallback".into(),
+            _ => "mixed".into(),
+        };
+        self.last_elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        self.stats()
+    }
+
     pub fn index_directory(&mut self, root: &Path, max_entries: usize) -> usize {
+        let start = Instant::now();
         let mut added = 0usize;
-        let walker = WalkDir::new(root).into_iter().filter_entry(|e| {
-            let name = e.file_name().to_string_lossy();
-            !self.excludes.iter().any(|ex| ex.eq_ignore_ascii_case(&name))
-        });
+        let walker = WalkDir::new(root)
+            .max_depth(6)
+            .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_string_lossy();
+                !self.excludes.iter().any(|ex| ex.eq_ignore_ascii_case(&name))
+            });
 
         for entry in walker.flatten() {
             if added >= max_entries {
@@ -65,11 +153,17 @@ impl MftIndex {
             }
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
+            if name.is_empty() {
+                continue;
+            }
             let parent = p
                 .parent()
                 .map(|x| x.to_string_lossy().to_string())
                 .unwrap_or_default();
-            let size_bytes = entry.metadata().map(|m| if m.is_dir() { 0 } else { m.len() }).unwrap_or(0);
+            let size_bytes = entry
+                .metadata()
+                .map(|m| if m.is_dir() { 0 } else { m.len() })
+                .unwrap_or(0);
             self.entries.push(IndexedEntry {
                 name_lower: name.to_lowercase(),
                 name,
@@ -80,6 +174,10 @@ impl MftIndex {
             });
             added += 1;
         }
+        if self.source == "empty" && added > 0 {
+            self.source = "walk-fallback".into();
+        }
+        self.last_elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         added
     }
 
@@ -87,35 +185,73 @@ impl MftIndex {
         let start = Instant::now();
         let trimmed = raw_query.trim();
         let calc_result = eval_expression(trimmed).map(|v| {
-            if (v - v.round()).abs() < 1e-9 {
+            if (v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
                 format!("{}", v.round() as i64)
             } else {
-                format!("{:.6}", v).trim_end_matches('0').trim_end_matches('.').to_string()
+                format!("{:.6}", v)
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .to_string()
             }
         });
 
-        let q = trimmed.to_lowercase();
+        let mut ext_filter: Option<String> = None;
+        let mut tokens: Vec<String> = Vec::new();
+        for tok in trimmed.split_whitespace() {
+            let lower = tok.to_lowercase();
+            if let Some(ext) = lower.strip_prefix("ext:") {
+                if !ext.is_empty() {
+                    ext_filter = Some(format!(".{}", ext.trim_start_matches('.')));
+                }
+            } else if let Some(ext) = lower.strip_prefix("*.") {
+                if !ext.is_empty() {
+                    ext_filter = Some(format!(".{ext}"));
+                }
+            } else {
+                tokens.push(lower);
+            }
+        }
+
+        let joined = tokens.join(" ");
         let mut scored: Vec<(u8, &IndexedEntry)> = self
             .entries
             .iter()
             .filter_map(|e| {
-                if q.is_empty() {
+                if let Some(ref ext) = ext_filter {
+                    if e.is_dir || !e.name_lower.ends_with(ext) {
+                        return None;
+                    }
+                }
+                if tokens.is_empty() {
                     return Some((2, e));
                 }
-                if e.name_lower == q {
-                    Some((0, e))
-                } else if e.name_lower.starts_with(&q) {
-                    Some((1, e))
-                } else if e.name_lower.contains(&q) || e.path.to_lowercase().contains(&q) {
-                    Some((2, e))
-                } else {
-                    None
+                if e.name_lower == joined {
+                    return Some((0, e));
                 }
+                if e.name_lower.starts_with(&joined) {
+                    return Some((1, e));
+                }
+                if tokens.iter().all(|t| e.name_lower.contains(t)) {
+                    return Some((2, e));
+                }
+                let path_lower = e.path.to_lowercase();
+                if tokens.iter().all(|t| path_lower.contains(t)) {
+                    return Some((3, e));
+                }
+                None
             })
             .collect();
 
-        scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name_lower.cmp(&b.1.name_lower)));
-        let matches = scored.into_iter().take(limit).map(|(_, e)| e.clone()).collect();
+        scored.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| b.1.is_dir.cmp(&a.1.is_dir))
+                .then_with(|| a.1.name_lower.cmp(&b.1.name_lower))
+        });
+        let matches = scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, e)| e.clone())
+            .collect();
 
         SearchResponse {
             query: trimmed.to_string(),
@@ -130,16 +266,22 @@ impl MftIndex {
 /// Safe recursive-descent arithmetic evaluator for Alt+Space instant calculator.
 pub fn eval_expression(input: &str) -> Option<f64> {
     let trimmed = input.trim();
-    if trimmed.is_empty() || !trimmed.chars().any(|c| matches!(c, '+' | '-' | '*' | '/')) {
-        return None;
-    }
-    if !trimmed
-        .chars()
-        .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '*' | '/' | '(' | ')' | '.' | ' '))
+    if trimmed.is_empty()
+        || !trimmed
+            .chars()
+            .any(|c| matches!(c, '+' | '-' | '*' | '/' | '^' | '%'))
     {
         return None;
     }
-    let bytes: Vec<u8> = trimmed.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if !trimmed.chars().all(|c| {
+        c.is_ascii_digit() || matches!(c, '+' | '-' | '*' | '/' | '^' | '%' | '(' | ')' | '.' | ' ')
+    }) {
+        return None;
+    }
+    let bytes: Vec<u8> = trimmed
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
     let mut pos = 0usize;
     let val = parse_expr(&bytes, &mut pos)?;
     if pos == bytes.len() && val.is_finite() {
@@ -153,24 +295,13 @@ fn parse_expr(b: &[u8], pos: &mut usize) -> Option<f64> {
     let mut lhs = parse_term(b, pos)?;
     while *pos < b.len() {
         match b[*pos] {
-            b'+' => { *pos += 1; lhs += parse_term(b, pos)?; }
-            b'-' => { *pos += 1; lhs -= parse_term(b, pos)?; }
-            _ => break,
-        }
-    }
-    Some(lhs)
-}
-
-fn parse_term(b: &[u8], pos: &mut usize) -> Option<f64> {
-    let mut lhs = parse_factor(b, pos)?;
-    while *pos < b.len() {
-        match b[*pos] {
-            b'*' => { *pos += 1; lhs *= parse_factor(b, pos)?; }
-            b'/' => {
+            b'+' => {
                 *pos += 1;
-                let rhs = parse_factor(b, pos)?;
-                if rhs.abs() < f64::EPSILON { return None; }
-                lhs /= rhs;
+                lhs += parse_term(b, pos)?;
+            }
+            b'-' => {
+                *pos += 1;
+                lhs -= parse_term(b, pos)?;
             }
             _ => break,
         }
@@ -178,8 +309,50 @@ fn parse_term(b: &[u8], pos: &mut usize) -> Option<f64> {
     Some(lhs)
 }
 
+fn parse_term(b: &[u8], pos: &mut usize) -> Option<f64> {
+    let mut lhs = parse_power(b, pos)?;
+    while *pos < b.len() {
+        match b[*pos] {
+            b'*' => {
+                *pos += 1;
+                lhs *= parse_power(b, pos)?;
+            }
+            b'/' => {
+                *pos += 1;
+                let rhs = parse_power(b, pos)?;
+                if rhs.abs() < f64::EPSILON {
+                    return None;
+                }
+                lhs /= rhs;
+            }
+            b'%' => {
+                *pos += 1;
+                let rhs = parse_power(b, pos)?;
+                if rhs.abs() < f64::EPSILON {
+                    return None;
+                }
+                lhs %= rhs;
+            }
+            _ => break,
+        }
+    }
+    Some(lhs)
+}
+
+fn parse_power(b: &[u8], pos: &mut usize) -> Option<f64> {
+    let base = parse_factor(b, pos)?;
+    if *pos < b.len() && b[*pos] == b'^' {
+        *pos += 1;
+        let exp = parse_power(b, pos)?;
+        return Some(base.powf(exp));
+    }
+    Some(base)
+}
+
 fn parse_factor(b: &[u8], pos: &mut usize) -> Option<f64> {
-    if *pos >= b.len() { return None; }
+    if *pos >= b.len() {
+        return None;
+    }
     if b[*pos] == b'-' {
         *pos += 1;
         return Some(-parse_factor(b, pos)?);
@@ -197,17 +370,46 @@ fn parse_factor(b: &[u8], pos: &mut usize) -> Option<f64> {
     while *pos < b.len() && (b[*pos].is_ascii_digit() || b[*pos] == b'.') {
         *pos += 1;
     }
-    std::str::from_utf8(&b[start..*pos]).ok()?.parse::<f64>().ok()
+    std::str::from_utf8(&b[start..*pos])
+        .ok()?
+        .parse::<f64>()
+        .ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn calc_evaluates_correctly() {
         assert_eq!(eval_expression("256 * 4"), Some(1024.0));
         assert_eq!(eval_expression("(10 + 20) / 5"), Some(6.0));
+        assert_eq!(eval_expression("2 ^ 10"), Some(1024.0));
         assert_eq!(eval_expression("hello.rs"), None);
+    }
+
+    #[test]
+    fn multi_token_and_ext_filter_search() {
+        let tmp = std::env::temp_dir().join("navera_mft_phase2_test");
+        let _ = fs::remove_dir_all(&tmp);
+        let sub = tmp.join("crates").join("navera");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("Cargo.toml"), "[package]").unwrap();
+        fs::write(sub.join("main.rs"), "fn main() {}").unwrap();
+
+        let mut idx = MftIndex::default();
+        let added = idx.index_directory(&tmp, 100);
+        assert!(added >= 3);
+
+        let r1 = idx.query("ext:rs main", 10);
+        assert_eq!(r1.matches.len(), 1);
+        assert_eq!(r1.matches[0].name, "main.rs");
+
+        let r2 = idx.query("navera cargo", 10);
+        assert_eq!(r2.matches.len(), 1);
+        assert_eq!(r2.matches[0].name, "Cargo.toml");
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

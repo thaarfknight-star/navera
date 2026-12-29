@@ -4,9 +4,19 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const CURRENT_VERSION = '0.2.0';
+export const CURRENT_VERSION = '0.3.0';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '0.3.0',
+    date: '2026-12-30',
+    highlights: [
+      'Phase 2 Real NTFS MFT / USN Journal Engine: direct Windows raw volume enumeration (FSCTL_QUERY_USN_JOURNAL + FSCTL_ENUM_USN_DATA) with automatic fast-walk fallback when non-elevated.',
+      'Global Alt+Space Floating Search Launcher: native Win32 RegisterHotKey listener opens a frameless Liquid Glass floating launcher from anywhere in Windows.',
+      'Upgraded Search & Calculator: multi-token matching, extension filters (ext:rs, *.pdf), power (^) & modulo (%) calculator, and keyboard navigation (Up/Down/Enter/Ctrl+Enter).',
+      'Background Startup Indexing & Live Stats: warm NTFS index on startup with NTFS MFT vs Walk badge and one-click Re-index.',
+    ],
+  },
   {
     version: '0.2.0',
     date: '2026-12-30',
