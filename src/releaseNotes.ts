@@ -4,9 +4,19 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const CURRENT_VERSION = '0.3.0';
+export const CURRENT_VERSION = '0.4.0';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '0.4.0',
+    date: '2026-12-30',
+    highlights: [
+      'Phase 3 Reversible Windows Shell Context Menu: one-click HKCU toggle registers "Open in Navera" on folders, folder backgrounds, and drives (zero admin rights required).',
+      'Reversible Default Explorer (Win+E) Override: HKCU-only Folder handler with automatic backup & one-click restore to stock Windows Explorer.',
+      'CLI Folder Launch: launching Navera with a folder path opens directly into that location.',
+      'In-App Drag & Drop: drag files and folders onto target folders, Quick Access, Drives, or the Dual-Pane view (Move by default, hold Ctrl to Copy, full Ctrl+Z Undo support).',
+    ],
+  },
   {
     version: '0.3.0',
     date: '2026-12-30',

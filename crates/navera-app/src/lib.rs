@@ -8,8 +8,9 @@ use navera_fs::{
 };
 use navera_mft::{IndexStats, MftIndex, SearchResponse};
 use navera_win32::{
-    load_config, open_in_terminal, open_native, save_config, show_properties,
-    start_global_alt_space_listener, NaveraConfig,
+    get_integration_status, load_config, open_in_terminal, open_native, parse_initial_dir_arg,
+    save_config, set_context_menu_enabled, set_default_explorer_enabled, show_properties,
+    start_global_alt_space_listener, NaveraConfig, WindowsIntegrationStatus,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::Path;
@@ -20,6 +21,7 @@ struct AppState {
     index: Arc<Mutex<MftIndex>>,
     history: Mutex<OperationHistory>,
     watcher: Mutex<Option<RecommendedWatcher>>,
+    initial_path: Option<String>,
 }
 
 fn toggle_launcher_window(app: &AppHandle) {
@@ -42,6 +44,26 @@ fn collect_drive_letters() -> Vec<char> {
         .filter_map(|d| d.letter.chars().next())
         .filter(|c| c.is_ascii_alphabetic())
         .collect()
+}
+
+#[tauri::command]
+fn cmd_get_initial_path(state: State<'_, AppState>) -> Option<String> {
+    state.initial_path.clone()
+}
+
+#[tauri::command]
+fn cmd_get_windows_integration() -> WindowsIntegrationStatus {
+    get_integration_status()
+}
+
+#[tauri::command]
+fn cmd_set_context_menu(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
+    set_context_menu_enabled(enabled)
+}
+
+#[tauri::command]
+fn cmd_set_default_explorer(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
+    set_default_explorer_enabled(enabled)
 }
 
 #[tauri::command]
@@ -269,21 +291,21 @@ fn cmd_win_close(window: Window) -> Result<(), String> {
 pub fn run() {
     let shared_index = Arc::new(Mutex::new(MftIndex::default()));
     let startup_index = Arc::clone(&shared_index);
+    let initial_path = parse_initial_dir_arg(std::env::args());
 
     tauri::Builder::default()
         .manage(AppState {
             index: shared_index,
             history: Mutex::new(OperationHistory::default()),
             watcher: Mutex::new(None),
+            initial_path,
         })
         .setup(move |app| {
-            // Register global Alt+Space hotkey to toggle the floating search launcher
             let hotkey_handle = app.handle().clone();
             start_global_alt_space_listener(move || {
                 toggle_launcher_window(&hotkey_handle);
             });
 
-            // Warm up NTFS MFT / directory index on a background thread at startup
             let bg_handle = app.handle().clone();
             std::thread::spawn(move || {
                 let letters = collect_drive_letters();
@@ -303,6 +325,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            cmd_get_initial_path,
+            cmd_get_windows_integration,
+            cmd_set_context_menu,
+            cmd_set_default_explorer,
             cmd_get_special_folders,
             cmd_list_drives,
             cmd_list_dir,
