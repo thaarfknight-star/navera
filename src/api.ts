@@ -277,3 +277,16 @@ export async function setDefaultExplorerEnabled(enabled: boolean): Promise<Windo
   if (isTauri()) return tauriInvoke<WindowsIntegrationStatus>('cmd_set_default_explorer', { enabled });
   return { contextMenuEnabled: false, defaultExplorerEnabled: enabled, exePath: 'navera.exe' };
 }
+
+export async function toggleBar(): Promise<boolean> {
+  if (isTauri()) return tauriInvoke<boolean>('cmd_toggle_bar');
+  return false;
+}
+
+export async function hideBar(): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_hide_bar');
+}
+
+export async function focusMain(): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_focus_main');
+}

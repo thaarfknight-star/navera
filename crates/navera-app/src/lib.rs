@@ -242,6 +242,37 @@ fn cmd_hide_launcher(app: AppHandle) {
 }
 
 #[tauri::command]
+fn cmd_toggle_bar(app: AppHandle) -> bool {
+    if let Some(win) = app.get_webview_window("bar") {
+        let visible = win.is_visible().unwrap_or(false);
+        if visible {
+            let _ = win.hide();
+            return false;
+        }
+        let _ = win.show();
+        let _ = app.emit("navera-bar-shown", ());
+        return true;
+    }
+    false
+}
+
+#[tauri::command]
+fn cmd_hide_bar(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("bar") {
+        let _ = win.hide();
+    }
+}
+
+#[tauri::command]
+fn cmd_focus_main(app: AppHandle) {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+    }
+}
+
+#[tauri::command]
 fn cmd_open_in_explorer(app: AppHandle, path: String) {
     if let Some(launcher) = app.get_webview_window("launcher") {
         let _ = launcher.hide();
@@ -350,6 +381,9 @@ pub fn run() {
             cmd_search,
             cmd_toggle_launcher,
             cmd_hide_launcher,
+            cmd_toggle_bar,
+            cmd_hide_bar,
+            cmd_focus_main,
             cmd_open_in_explorer,
             cmd_load_config,
             cmd_save_config,

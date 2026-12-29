@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0] - 2026-12-30
+
+### What's New (Phase 4 — Automated Windows Release Pipeline & Optional `Navera Bar`)
+- **Automated Windows Release Pipeline (`.github/workflows/release.yml`)**: Tag pushes (`v*`) or manual workflow dispatches build release binaries (`navera-app`, `navera-setup`, `navera-pack`), package a single self-extracting Zstd installer (`Navera-Setup-<version>-x64.exe`), generate `SHA256SUMS.txt`, and publish GitHub Releases automatically.
+- **Optional Modular `Navera Bar` (`src/BarApp.tsx`)**: Toggleable floating Liquid Glass top dock (`index.html#bar`) providing one-click access to Navera Explorer, `Alt+Space` Quick Search, Desktop/Downloads/Documents shortcuts, and a live clock.
+- **Release Bundling**: Enabled `custom-protocol` feature in `navera-app` so release builds embed the Vite frontend bundle directly.
+
 ## [0.4.0] - 2026-12-30
 
 ### What's New (Phase 3 — Deep Reversible Windows Integration & Drag & Drop)

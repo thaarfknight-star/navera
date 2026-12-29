@@ -4,9 +4,18 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const CURRENT_VERSION = '0.4.0';
+export const CURRENT_VERSION = '0.5.0';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '0.5.0',
+    date: '2026-12-30',
+    highlights: [
+      'Phase 4 Automated Windows Release Pipeline: tag-triggered GitHub Actions workflow (.github/workflows/release.yml) builds release binaries, packs a single self-extracting Navera-Setup-<version>-x64.exe via navera-pack, generates SHA256SUMS.txt, and publishes GitHub Releases automatically.',
+      'Optional Modular Navera Bar: sleek floating Liquid Glass top dock (#bar) with quick search trigger, Desktop/Downloads/Documents shortcuts, and live clock — toggleable from Settings.',
+      'Release-ready custom-protocol bundling across navera-app and navera-setup.',
+    ],
+  },
   {
     version: '0.4.0',
     date: '2026-12-30',

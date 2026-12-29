@@ -66,6 +66,7 @@ import {
   setContextMenuEnabled,
   setDefaultExplorerEnabled,
   showProperties,
+  toggleBar,
   undoLast,
   watchDir,
   winClose,
@@ -183,6 +184,7 @@ export default function App() {
     exePath: 'navera.exe',
   });
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
+  const [barVisible, setBarVisible] = useState(false);
 
   const toastTimer = useRef<number | null>(null);
   const refreshTimer = useRef<number | null>(null);
@@ -1330,6 +1332,21 @@ export default function App() {
                     } catch (err) {
                       notify(String(err));
                     }
+                  }}
+                />
+              </label>
+                          <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                <div>
+                  <div className="font-medium">Floating Navera Bar</div>
+                  <div className="text-[10.5px] opacity-65">Modular Liquid Glass top dock</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={barVisible}
+                  onChange={async () => {
+                    const visible = await toggleBar();
+                    setBarVisible(visible);
+                    notify(visible ? 'Navera Bar enabled' : 'Navera Bar hidden');
                   }}
                 />
               </label>
