@@ -1,3 +1,4 @@
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -16,6 +17,14 @@ pub struct DriveInfo {
     pub total_bytes: u64,
     pub free_bytes: u64,
     pub used_percent: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpecialFolder {
+    pub id: String,
+    pub label: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,9 +53,97 @@ pub struct DirListing {
 #[serde(rename_all = "camelCase")]
 pub struct FilePreview {
     pub path: String,
+    pub preview_kind: String, // "text" | "image" | "binary" | "dir"
     pub is_text: bool,
     pub content: String,
+    pub mime: Option<String>,
     pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UndoAction {
+    CreateFolder { created: String },
+    Rename { from: String, to: String },
+    Move { from: String, to: String },
+    Copy { created: String },
+}
+
+#[derive(Debug, Default)]
+pub struct OperationHistory {
+    stack: Vec<UndoAction>,
+}
+
+impl OperationHistory {
+    pub fn push(&mut self, action: UndoAction) {
+        if self.stack.len() >= 50 {
+            self.stack.remove(0);
+        }
+        self.stack.push(action);
+    }
+
+    pub fn undo_last(&mut self) -> Result<String, String> {
+        let action = self
+            .stack
+            .pop()
+            .ok_or_else(|| "Nothing to undo".to_string())?;
+        match action {
+            UndoAction::CreateFolder { created } => {
+                let p = Path::new(&created);
+                if p.exists() {
+                    fs::remove_dir_all(p).map_err(|e| format!("Undo create failed: {e}"))?;
+                }
+                Ok(format!("Removed created folder {}", created))
+            }
+            UndoAction::Rename { from, to } => {
+                fs::rename(&to, &from).map_err(|e| format!("Undo rename failed: {e}"))?;
+                Ok(format!("Restored name to {}", from))
+            }
+            UndoAction::Move { from, to } => {
+                move_path_raw(Path::new(&to), Path::new(&from))
+                    .map_err(|e| format!("Undo move failed: {e}"))?;
+                Ok(format!("Moved back to {}", from))
+            }
+            UndoAction::Copy { created } => {
+                let p = Path::new(&created);
+                if p.exists() {
+                    if p.is_dir() {
+                        fs::remove_dir_all(p).map_err(|e| format!("Undo copy failed: {e}"))?;
+                    } else {
+                        fs::remove_file(p).map_err(|e| format!("Undo copy failed: {e}"))?;
+                    }
+                }
+                Ok(format!("Removed copied item {}", created))
+            }
+        }
+    }
+}
+
+pub fn get_special_folders() -> Vec<SpecialFolder> {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+        .map(PathBuf::from);
+    let mut out = Vec::new();
+    if let Some(h) = home {
+        let candidates = [
+            ("home", "Home", h.clone()),
+            ("desktop", "Desktop", h.join("Desktop")),
+            ("downloads", "Downloads", h.join("Downloads")),
+            ("documents", "Documents", h.join("Documents")),
+            ("pictures", "Pictures", h.join("Pictures")),
+        ];
+        for (id, label, path) in candidates {
+            if path.exists() {
+                out.push(SpecialFolder {
+                    id: id.into(),
+                    label: label.into(),
+                    path: path.to_string_lossy().to_string(),
+                });
+            }
+        }
+    }
+    out
 }
 
 pub fn list_drives() -> Vec<DriveInfo> {
@@ -183,7 +280,7 @@ fn classify_type(is_dir: bool, ext: &str) -> String {
         "md" => "Markdown",
         "zip" | "7z" | "rar" => "Archive",
         "exe" | "msi" => "Application",
-        "png" | "jpg" | "jpeg" | "webp" | "svg" | "ico" => "Image",
+        "png" | "jpg" | "jpeg" | "webp" | "svg" | "ico" | "gif" | "bmp" => "Image",
         "pdf" => "PDF Document",
         "" => "File",
         other => return format!("{} File", other.to_uppercase()),
@@ -191,18 +288,56 @@ fn classify_type(is_dir: bool, ext: &str) -> String {
     .to_string()
 }
 
+fn image_mime(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "svg" => Some("image/svg+xml"),
+        _ => None,
+    }
+}
+
 pub fn read_preview(path: &str, max_bytes: usize) -> Result<FilePreview, String> {
     let p = Path::new(path);
     if p.is_dir() {
+        let count = fs::read_dir(p).map(|r| r.count()).unwrap_or(0);
         return Ok(FilePreview {
             path: path.to_string(),
+            preview_kind: "dir".into(),
             is_text: true,
-            content: format!("Directory: {}", p.display()),
+            content: format!("Directory: {}\nContains {} items", p.display(), count),
+            mime: None,
             truncated: false,
         });
     }
+
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let meta_len = fs::metadata(p).map(|m| m.len() as usize).unwrap_or(0);
+
+    // Return inline base64 thumbnail for images up to 2 MB
+    if let Some(mime) = image_mime(&ext) {
+        if meta_len <= 2 * 1024 * 1024 {
+            let bytes = fs::read(p).map_err(|e| format!("Cannot read image {path}: {e}"))?;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            return Ok(FilePreview {
+                path: path.to_string(),
+                preview_kind: "image".into(),
+                is_text: false,
+                content: format!("data:{mime};base64,{encoded}"),
+                mime: Some(mime.into()),
+                truncated: false,
+            });
+        }
+    }
+
     let mut f = File::open(p).map_err(|e| format!("Cannot open {path}: {e}"))?;
-    let meta_len = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
     let mut buf = vec![0u8; max_bytes.min(meta_len)];
     let n = f.read(&mut buf).map_err(|e| format!("Read error: {e}"))?;
     buf.truncate(n);
@@ -210,8 +345,10 @@ pub fn read_preview(path: &str, max_bytes: usize) -> Result<FilePreview, String>
     if buf.contains(&0) {
         return Ok(FilePreview {
             path: path.to_string(),
+            preview_kind: "binary".into(),
             is_text: false,
             content: format!("Binary file ({} bytes)", meta_len),
+            mime: None,
             truncated: false,
         });
     }
@@ -219,8 +356,10 @@ pub fn read_preview(path: &str, max_bytes: usize) -> Result<FilePreview, String>
     let content = String::from_utf8_lossy(&buf).to_string();
     Ok(FilePreview {
         path: path.to_string(),
+        preview_kind: "text".into(),
         is_text: true,
         content,
+        mime: None,
         truncated: meta_len > max_bytes,
     })
 }
@@ -239,12 +378,7 @@ pub fn rename_item(path: &str, new_name: &str) -> Result<String, String> {
     Ok(dst.to_string_lossy().to_string())
 }
 
-pub fn copy_item(src_path: &str, dst_dir: &str) -> Result<String, String> {
-    let src = Path::new(src_path);
-    let name = src
-        .file_name()
-        .ok_or_else(|| "Invalid source file name".to_string())?;
-    let dst = Path::new(dst_dir).join(name);
+fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     if src.is_dir() {
         for entry in WalkDir::new(src).into_iter().flatten() {
             let rel = entry.path().strip_prefix(src).map_err(|e| e.to_string())?;
@@ -259,8 +393,63 @@ pub fn copy_item(src_path: &str, dst_dir: &str) -> Result<String, String> {
             }
         }
     } else {
-        fs::copy(src, &dst).map_err(|e| format!("Copy failed: {e}"))?;
+        fs::copy(src, dst).map_err(|e| format!("Copy failed: {e}"))?;
     }
+    Ok(())
+}
+
+fn move_path_raw(src: &Path, dst: &Path) -> Result<(), String> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    copy_recursive(src, dst)?;
+    if src.is_dir() {
+        fs::remove_dir_all(src).map_err(|e| e.to_string())?;
+    } else {
+        fs::remove_file(src).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn unique_dest(dst_dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    let candidate = dst_dir.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let stem = Path::new(name)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "item".into());
+    let ext = Path::new(name)
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    for i in 1..1000 {
+        let next = dst_dir.join(format!("{stem} ({i}){ext}"));
+        if !next.exists() {
+            return next;
+        }
+    }
+    candidate
+}
+
+pub fn copy_item(src_path: &str, dst_dir: &str) -> Result<String, String> {
+    let src = Path::new(src_path);
+    let name = src
+        .file_name()
+        .ok_or_else(|| "Invalid source file name".to_string())?;
+    let dst = unique_dest(Path::new(dst_dir), name);
+    copy_recursive(src, &dst)?;
+    Ok(dst.to_string_lossy().to_string())
+}
+
+pub fn move_item(src_path: &str, dst_dir: &str) -> Result<String, String> {
+    let src = Path::new(src_path);
+    let name = src
+        .file_name()
+        .ok_or_else(|| "Invalid source file name".to_string())?;
+    let dst = unique_dest(Path::new(dst_dir), name);
+    move_path_raw(src, &dst)?;
     Ok(dst.to_string_lossy().to_string())
 }
 
@@ -309,15 +498,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preview_and_zip_roundtrip() {
-        let tmp = std::env::temp_dir().join("navera_fs_test");
+    fn preview_zip_and_undo_roundtrip() {
+        let tmp = std::env::temp_dir().join("navera_fs_phase1_test");
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
+
+        let mut hist = OperationHistory::default();
+
+        // Create folder + undo
+        let created = create_folder(tmp.to_str().unwrap(), "alpha").unwrap();
+        hist.push(UndoAction::CreateFolder { created: created.clone() });
+        assert!(Path::new(&created).exists());
+        hist.undo_last().unwrap();
+        assert!(!Path::new(&created).exists());
+
+        // Rename + undo
         let sample = tmp.join("hello.rs");
         fs::write(&sample, "fn main() {}").unwrap();
+        let renamed = rename_item(sample.to_str().unwrap(), "world.rs").unwrap();
+        hist.push(UndoAction::Rename {
+            from: sample.to_string_lossy().to_string(),
+            to: renamed.clone(),
+        });
+        assert!(Path::new(&renamed).exists());
+        hist.undo_last().unwrap();
+        assert!(sample.exists());
 
+        // Preview + ZIP
         let prev = read_preview(sample.to_str().unwrap(), 1024).unwrap();
-        assert!(prev.is_text);
+        assert_eq!(prev.preview_kind, "text");
         assert_eq!(prev.content, "fn main() {}");
 
         let zip_out = tmp.join("hello.zip");

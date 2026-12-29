@@ -94,3 +94,55 @@ pub fn open_native(path: &str) -> Result<(), String> {
         Ok(())
     }
 }
+
+pub fn open_in_terminal(dir_path: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::process::Command;
+        if Command::new("wt.exe").args(["-d", dir_path]).spawn().is_ok() {
+            return Ok(());
+        }
+        let cd_cmd = format!(r#"cd /d "{}""#, dir_path);
+        Command::new("cmd.exe")
+            .args(["/C", "start", "cmd.exe", "/K", &cd_cmd])
+            .spawn()
+            .map_err(|e| format!("Failed to open terminal: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir_path;
+        Ok(())
+    }
+}
+
+pub fn show_properties(path: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW};
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
+
+        let verb: Vec<u16> = OsStr::new("properties").encode_wide().chain(std::iter::once(0)).collect();
+        let file: Vec<u16> = OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect();
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_INVOKEIDLIST,
+            lpVerb: PCWSTR(verb.as_ptr()),
+            lpFile: PCWSTR(file.as_ptr()),
+            nShow: SW_SHOW.0,
+            ..Default::default()
+        };
+        unsafe {
+            ShellExecuteExW(&mut info).map_err(|e| format!("Properties failed: {e}"))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}

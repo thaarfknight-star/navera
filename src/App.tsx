@@ -1,25 +1,40 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Clipboard,
   Columns2,
   Copy,
+  Download,
+  ExternalLink,
   FileCode2,
   FileText,
+  Film,
   Folder,
   FolderPlus,
   HardDrive,
+  Image as ImageIcon,
+  Info,
   LayoutGrid,
   List,
+  Maximize2,
+  Minus,
+  Monitor,
+  Music,
   PanelRight,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
+  Scissors,
   Search,
   SlidersHorizontal,
+  Terminal,
   Trash2,
+  Undo2,
   X,
   Zap,
 } from 'lucide-react';
@@ -30,22 +45,37 @@ import {
   createFolder,
   DEFAULT_CONFIG,
   deleteToTrash,
+  getSpecialFolders,
   listDir,
   listDrives,
   loadConfig,
+  moveItem,
+  onDirChanged,
   openNative,
+  openTerminal,
   readPreview,
+  renameItem,
   saveConfig,
   searchIndex,
+  showProperties,
+  undoLast,
+  watchDir,
+  winClose,
+  winMinimize,
+  winToggleMaximize,
 } from './api';
 import { CURRENT_VERSION } from './releaseNotes';
 import type {
+  ClipboardState,
   DirListing,
   DriveInfo,
   FileEntry,
   FilePreview,
   NaveraConfig,
   SearchResponse,
+  SortDir,
+  SortField,
+  SpecialFolder,
   SurfacePrefs,
   ThemeName,
   UpdateInfo,
@@ -57,6 +87,12 @@ interface TabItem {
   path: string;
   history: string[];
   histIdx: number;
+}
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  item: FileEntry | null;
 }
 
 function formatBytes(bytes: number): string {
@@ -71,8 +107,35 @@ function formatBytes(bytes: number): string {
   return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+function formatDate(epochSec: number): string {
+  if (!epochSec) return '—';
+  const d = new Date(epochSec * 1000);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString(undefined, { month: 'short', day: '2-digit', year: 'numeric' });
+}
+
+function specialFolderIcon(id: string) {
+  switch (id) {
+    case 'desktop':
+      return <Monitor className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />;
+    case 'downloads':
+      return <Download className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />;
+    case 'documents':
+      return <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />;
+    case 'pictures':
+      return <ImageIcon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />;
+    case 'music':
+      return <Music className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />;
+    case 'videos':
+      return <Film className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />;
+    default:
+      return <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />;
+  }
+}
+
 export default function App() {
   const [config, setConfig] = useState<NaveraConfig>(DEFAULT_CONFIG);
+  const [specialFolders, setSpecialFolders] = useState<SpecialFolder[]>([]);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [tabs, setTabs] = useState<TabItem[]>([
     { id: 't1', path: 'C:\\', history: ['C:\\'], histIdx: 0 },
@@ -84,6 +147,8 @@ export default function App() {
   const [selected, setSelected] = useState<FileEntry | null>(null);
   const [preview, setPreview] = useState<FilePreview | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [sortField, setSortField] = useState<SortField>('name');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [showInspector, setShowInspector] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -93,15 +158,41 @@ export default function App() {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Phase 1 interactive states
+  const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [editingPath, setEditingPath] = useState(false);
+  const [pathDraft, setPathDraft] = useState('');
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+
+  const toastTimer = useRef<number | null>(null);
+  const refreshTimer = useRef<number | null>(null);
+
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
     [tabs, activeTabId]
   );
 
-  const notify = (msg: string) => {
+  const notify = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 2400);
-  };
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  const refreshActiveDir = useCallback(async (targetPath?: string) => {
+    const p = targetPath ?? activeTab?.path;
+    if (!p) return;
+    try {
+      const res = await listDir(p);
+      setListing(res);
+      setSelected((prev) =>
+        prev ? res.items.find((i) => i.path === prev.path) ?? res.items[0] ?? null : res.items[0] ?? null
+      );
+    } catch (err) {
+      notify(String(err));
+    }
+  }, [activeTab?.path, notify]);
 
   // Apply live CSS variables for all 3 themes
   useEffect(() => {
@@ -157,8 +248,10 @@ export default function App() {
     root.style.setProperty('--lg-shadow', shadow);
   }, [config]);
 
+  // Initial load: config, special folders, drives
   useEffect(() => {
     loadConfig().then(setConfig).catch(() => {});
+    getSpecialFolders().then(setSpecialFolders).catch(() => {});
     listDrives().then((d) => {
       setDrives(d);
       if (d.length > 0) {
@@ -169,15 +262,32 @@ export default function App() {
     });
   }, []);
 
+  // Load directory & start live OS watcher whenever activeTab.path changes
   useEffect(() => {
     if (!activeTab) return;
-    listDir(activeTab.path)
-      .then((res) => {
-        setListing(res);
-        setSelected(res.items[0] ?? null);
-      })
-      .catch((err) => notify(String(err)));
-  }, [activeTab?.path]);
+    setRenamingPath(null);
+    setEditingPath(false);
+    refreshActiveDir(activeTab.path);
+    watchDir(activeTab.path).catch(() => {});
+  }, [activeTab?.path, refreshActiveDir]);
+
+  // Subscribe to Tauri live directory watcher events
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    onDirChanged((changedPath) => {
+      if (changedPath !== activeTab?.path) return;
+      if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = window.setTimeout(() => {
+        refreshActiveDir(changedPath);
+      }, 250);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+      if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+    };
+  }, [activeTab?.path, refreshActiveDir]);
 
   useEffect(() => {
     if (viewMode !== 'dual') return;
@@ -192,34 +302,141 @@ export default function App() {
     readPreview(selected.path).then(setPreview).catch(() => setPreview(null));
   }, [selected?.path]);
 
+  // Close context menu on any outside click
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [contextMenu]);
+
+  const navigateTo = useCallback((path: string) => {
+    const trimmed = path.trim();
+    if (!trimmed) return;
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === activeTab.id
+          ? { ...t, path: trimmed, history: [...t.history.slice(0, t.histIdx + 1), trimmed], histIdx: t.histIdx + 1 }
+          : t
+      )
+    );
+  }, [activeTab?.id]);
+
+  const startRename = useCallback((item: FileEntry) => {
+    setRenamingPath(item.path);
+    setRenameDraft(item.name);
+  }, []);
+
+  const commitRename = useCallback(async () => {
+    if (!renamingPath) return;
+    const nextName = renameDraft.trim();
+    const oldPath = renamingPath;
+    setRenamingPath(null);
+    if (!nextName) return;
+    try {
+      await renameItem(oldPath, nextName);
+      await refreshActiveDir();
+      notify(`Renamed to ${nextName}`);
+    } catch (err) {
+      notify(String(err));
+    }
+  }, [renamingPath, renameDraft, refreshActiveDir, notify]);
+
+  const handlePaste = useCallback(async (destDir?: string) => {
+    if (!clipboard) return;
+    const target = destDir ?? activeTab.path;
+    try {
+      if (clipboard.mode === 'copy') {
+        await copyItem(clipboard.path, target);
+        notify(`Copied ${clipboard.name}`);
+      } else {
+        await moveItem(clipboard.path, target);
+        setClipboard(null);
+        notify(`Moved ${clipboard.name}`);
+      }
+      await refreshActiveDir();
+      if (viewMode === 'dual') listDir(secondaryPath).then(setSecondaryListing).catch(() => {});
+    } catch (err) {
+      notify(String(err));
+    }
+  }, [clipboard, activeTab?.path, refreshActiveDir, viewMode, secondaryPath, notify]);
+
+  const handleUndo = useCallback(async () => {
+    try {
+      const msg = await undoLast();
+      await refreshActiveDir();
+      if (viewMode === 'dual') listDir(secondaryPath).then(setSecondaryListing).catch(() => {});
+      notify(msg);
+    } catch (err) {
+      notify(String(err));
+    }
+  }, [refreshActiveDir, viewMode, secondaryPath, notify]);
+
+  const handleDelete = useCallback(async (item: FileEntry) => {
+    try {
+      await deleteToTrash(item.path);
+      await refreshActiveDir();
+      notify(`Moved ${item.name} to Recycle Bin`);
+    } catch (err) {
+      notify(String(err));
+    }
+  }, [refreshActiveDir, notify]);
+
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA';
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowSearch(true);
-      } else if (e.key === 'Escape') {
+        return;
+      }
+      if (e.key === 'Escape') {
         setShowSearch(false);
         setShowSettings(false);
+        setContextMenu(null);
+        setRenamingPath(null);
+        setEditingPath(false);
+        return;
+      }
+      if (inInput) return;
+
+      if (e.key === 'F2' && selected) {
+        e.preventDefault();
+        startRename(selected);
+      } else if (e.key === 'F5') {
+        e.preventDefault();
+        refreshActiveDir();
+        notify('Refreshed');
+      } else if (e.key === 'Delete' && selected) {
+        e.preventDefault();
+        handleDelete(selected);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selected) {
+        e.preventDefault();
+        setClipboard({ mode: 'copy', path: selected.path, name: selected.name });
+        notify(`Copied ${selected.name}`);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && selected) {
+        e.preventDefault();
+        setClipboard({ mode: 'cut', path: selected.path, name: selected.name });
+        notify(`Cut ${selected.name}`);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && clipboard) {
+        e.preventDefault();
+        handlePaste();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleUndo();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [selected, clipboard, startRename, refreshActiveDir, handleDelete, handlePaste, handleUndo, notify]);
 
   useEffect(() => {
     if (!showSearch) return;
     searchIndex(searchQuery).then(setSearchResp).catch(() => {});
   }, [showSearch, searchQuery]);
-
-  const navigateTo = (path: string) => {
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.id === activeTab.id
-          ? { ...t, path, history: [...t.history.slice(0, t.histIdx + 1), path], histIdx: t.histIdx + 1 }
-          : t
-      )
-    );
-  };
 
   const updateSurface = (key: keyof SurfacePrefs, val: number) => {
     setConfig((prev) => {
@@ -240,14 +457,46 @@ export default function App() {
     });
   };
 
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDir('asc');
+    }
+  };
+
   const visibleItems = useMemo(() => {
     const items = listing?.items ?? [];
-    if (!filterText.trim()) return items;
-    const q = filterText.toLowerCase();
-    return items.filter((i) => i.name.toLowerCase().includes(q));
-  }, [listing, filterText]);
+    const filtered = !filterText.trim()
+      ? items
+      : items.filter((i) => i.name.toLowerCase().includes(filterText.toLowerCase()));
+
+    return [...filtered].sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      let cmp = 0;
+      if (sortField === 'name') cmp = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      else if (sortField === 'fileType') cmp = a.fileType.localeCompare(b.fileType);
+      else if (sortField === 'sizeBytes') cmp = a.sizeBytes - b.sizeBytes;
+      else cmp = a.modifiedEpoch - b.modifiedEpoch;
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [listing, filterText, sortField, sortDir]);
+
+  const openContextMenu = (e: React.MouseEvent, item: FileEntry | null) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (item) setSelected(item);
+    const x = Math.min(e.clientX, window.innerWidth - 220);
+    const y = Math.min(e.clientY, window.innerHeight - 310);
+    setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), item });
+  };
 
   const activePrefs = config[config.theme];
+  const sortArrow = (field: SortField) =>
+    sortField === field ? (
+      sortDir === 'asc' ? <ArrowUp className="w-3 h-3 inline ml-1" /> : <ArrowDown className="w-3 h-3 inline ml-1" />
+    ) : null;
 
   return (
     <div className="h-screen w-screen p-2 flex flex-col relative select-none" style={{ background: 'var(--bg-desktop)' }}>
@@ -320,9 +569,17 @@ export default function App() {
               onClick={() => setShowSearch(true)}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs"
               style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+              title="NTFS Instant Search (Ctrl+K)"
             >
               <Zap className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
               <span>NTFS Search</span>
+            </button>
+            <button
+              onClick={handleUndo}
+              className="p-1.5 rounded-lg hover:bg-white/10"
+              title="Undo Last Operation (Ctrl+Z)"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={async () => {
@@ -342,6 +599,18 @@ export default function App() {
             >
               <SlidersHorizontal className="w-4 h-4" />
             </button>
+            {/* Frameless Window Controls */}
+            <div className="flex items-center gap-0.5 pl-1.5 ml-1" style={{ borderLeft: '1px solid var(--border)' }}>
+              <button onClick={() => winMinimize()} className="p-1.5 rounded-lg hover:bg-white/10" title="Minimize">
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button onClick={() => winToggleMaximize()} className="p-1.5 rounded-lg hover:bg-white/10" title="Maximize / Restore">
+                <Maximize2 className="w-3 h-3" />
+              </button>
+              <button onClick={() => winClose()} className="p-1.5 rounded-lg hover:bg-red-500/80 hover:text-white" title="Close">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </header>
 
@@ -360,6 +629,7 @@ export default function App() {
                 )
               }
               className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30"
+              title="Back"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
@@ -375,6 +645,7 @@ export default function App() {
                 )
               }
               className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30"
+              title="Forward"
             >
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -382,12 +653,40 @@ export default function App() {
               disabled={!listing?.parent}
               onClick={() => listing?.parent && navigateTo(listing.parent)}
               className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30"
+              title="Up One Level"
             >
               <ArrowUp className="w-4 h-4" />
             </button>
-            <div className="flex-1 min-w-0 px-3 py-1 rounded-lg text-xs font-mono truncate" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-              {activeTab.path}
-            </div>
+            {editingPath ? (
+              <input
+                autoFocus
+                value={pathDraft}
+                onChange={(e) => setPathDraft(e.target.value)}
+                onBlur={() => setEditingPath(false)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    navigateTo(pathDraft);
+                    setEditingPath(false);
+                  } else if (e.key === 'Escape') {
+                    setEditingPath(false);
+                  }
+                }}
+                className="flex-1 min-w-0 px-3 py-1 rounded-lg text-xs font-mono outline-none"
+                style={{ background: 'var(--surface-active)', border: '1px solid var(--accent)' }}
+              />
+            ) : (
+              <div
+                onClick={() => {
+                  setPathDraft(activeTab.path);
+                  setEditingPath(true);
+                }}
+                className="flex-1 min-w-0 px-3 py-1 rounded-lg text-xs font-mono truncate cursor-text"
+                style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+                title="Click to edit path"
+              >
+                {activeTab.path}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -401,12 +700,35 @@ export default function App() {
                 style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
               />
             </div>
+            {clipboard && (
+              <button
+                onClick={() => handlePaste()}
+                className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs"
+                style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                title={`Paste ${clipboard.name} (Ctrl+V)`}
+              >
+                <Clipboard className="w-3.5 h-3.5" />
+                <span>Paste</span>
+              </button>
+            )}
+            <button
+              onClick={() => openTerminal(activeTab.path).catch((e) => notify(String(e)))}
+              className="p-1.5 rounded-lg hover:bg-white/10"
+              style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+              title="Open in Terminal"
+            >
+              <Terminal className="w-3.5 h-3.5" />
+            </button>
             <button
               onClick={async () => {
                 const name = `New Folder ${Date.now().toString().slice(-3)}`;
-                await createFolder(activeTab.path, name);
-                listDir(activeTab.path).then(setListing);
-                notify(`Created ${name}`);
+                try {
+                  await createFolder(activeTab.path, name);
+                  await refreshActiveDir();
+                  notify(`Created ${name}`);
+                } catch (err) {
+                  notify(String(err));
+                }
               }}
               className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-white"
               style={{ background: 'var(--accent)' }}
@@ -415,14 +737,15 @@ export default function App() {
               <span>New</span>
             </button>
             <div className="flex items-center p-0.5 rounded-lg" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-              <button onClick={() => setViewMode('list')} className="p-1 rounded" style={{ color: viewMode === 'list' ? 'var(--accent)' : undefined }}><List className="w-3.5 h-3.5" /></button>
-              <button onClick={() => setViewMode('grid')} className="p-1 rounded" style={{ color: viewMode === 'grid' ? 'var(--accent)' : undefined }}><LayoutGrid className="w-3.5 h-3.5" /></button>
-              <button onClick={() => setViewMode('dual')} className="p-1 rounded" style={{ color: viewMode === 'dual' ? 'var(--accent)' : undefined }}><Columns2 className="w-3.5 h-3.5" /></button>
+              <button onClick={() => setViewMode('list')} className="p-1 rounded" style={{ color: viewMode === 'list' ? 'var(--accent)' : undefined }} title="List View"><List className="w-3.5 h-3.5" /></button>
+              <button onClick={() => setViewMode('grid')} className="p-1 rounded" style={{ color: viewMode === 'grid' ? 'var(--accent)' : undefined }} title="Grid View"><LayoutGrid className="w-3.5 h-3.5" /></button>
+              <button onClick={() => setViewMode('dual')} className="p-1 rounded" style={{ color: viewMode === 'dual' ? 'var(--accent)' : undefined }} title="Dual-Pane View"><Columns2 className="w-3.5 h-3.5" /></button>
             </div>
             <button
               onClick={() => setShowInspector((v) => !v)}
               className="p-1.5 rounded-lg"
               style={{ background: 'var(--surface)', border: '1px solid var(--border)', color: showInspector ? 'var(--accent)' : undefined }}
+              title="Toggle Inspector"
             >
               <PanelRight className="w-4 h-4" />
             </button>
@@ -434,6 +757,25 @@ export default function App() {
           {/* Sidebar */}
           <aside className="sidebar-panel w-52 shrink-0 p-2.5 flex flex-col justify-between overflow-y-auto">
             <div className="space-y-4">
+              {specialFolders.length > 0 && (
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider px-2 pb-1.5" style={{ color: 'var(--text-muted)' }}>Quick Access</div>
+                  <div className="space-y-0.5">
+                    {specialFolders.map((sf) => (
+                      <button
+                        key={sf.id}
+                        onClick={() => navigateTo(sf.path)}
+                        className="w-full px-2 py-1.5 rounded-lg text-left text-xs flex items-center gap-2 hover:bg-white/10"
+                        style={{ background: activeTab.path === sf.path ? 'var(--surface-active)' : 'transparent' }}
+                      >
+                        {specialFolderIcon(sf.id)}
+                        <span className="truncate font-medium">{sf.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <div className="text-[10px] font-semibold uppercase tracking-wider px-2 pb-1.5" style={{ color: 'var(--text-muted)' }}>Drives · NTFS</div>
                 <div className="space-y-1.5">
@@ -442,9 +784,10 @@ export default function App() {
                       key={d.path}
                       onClick={() => navigateTo(d.path)}
                       className="w-full p-2 rounded-lg text-left text-xs space-y-1 hover:bg-white/10"
+                      style={{ background: activeTab.path === d.path ? 'var(--surface-active)' : 'transparent' }}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5 font-medium"><HardDrive className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />{d.label}</span>
+                        <span className="flex items-center gap-1.5 font-medium truncate"><HardDrive className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} /><span className="truncate">{d.label}</span></span>
                         <span className="text-[10px] font-mono opacity-70">{d.usedPercent}%</span>
                       </div>
                       <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--surface)' }}>
@@ -462,7 +805,10 @@ export default function App() {
 
           {/* Primary File List / Grid */}
           <section className="flex-1 flex min-w-0 overflow-hidden">
-            <div className="flex-1 overflow-y-auto p-2.5">
+            <div
+              className="flex-1 overflow-y-auto p-2.5"
+              onContextMenu={(e) => openContextMenu(e, null)}
+            >
               {viewMode === 'grid' ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
                   {visibleItems.map((item) => (
@@ -470,29 +816,77 @@ export default function App() {
                       key={item.id}
                       onClick={() => setSelected(item)}
                       onDoubleClick={() => (item.isDir ? navigateTo(item.path) : openNative(item.path))}
+                      onContextMenu={(e) => openContextMenu(e, item)}
                       className="p-3 rounded-xl cursor-pointer flex flex-col items-center text-center gap-2 hover:bg-white/10"
-                      style={{ background: selected?.id === item.id ? 'var(--surface-active)' : 'transparent' }}
+                      style={{
+                        background: selected?.id === item.id ? 'var(--surface-active)' : 'transparent',
+                        opacity: clipboard?.mode === 'cut' && clipboard.path === item.path ? 0.5 : 1,
+                      }}
                     >
                       {item.isDir ? <Folder className="w-7 h-7" style={{ color: 'var(--accent)' }} /> : <FileCode2 className="w-7 h-7" style={{ color: 'var(--accent-2)' }} />}
-                      <div className="text-xs font-medium truncate w-full">{item.name}</div>
+                      {renamingPath === item.path ? (
+                        <input
+                          autoFocus
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onBlur={commitRename}
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') commitRename();
+                            else if (e.key === 'Escape') setRenamingPath(null);
+                          }}
+                          className="w-full px-1.5 py-0.5 rounded text-xs text-center outline-none"
+                          style={{ background: 'var(--surface)', border: '1px solid var(--accent)' }}
+                        />
+                      ) : (
+                        <div className="text-xs font-medium truncate w-full">{item.name}</div>
+                      )}
                     </div>
                   ))}
                 </div>
               ) : (
                 <div className="space-y-0.5">
+                  {/* Sortable Header */}
+                  <div className="grid grid-cols-12 gap-2 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)', borderBottom: '1px solid var(--border)' }}>
+                    <button onClick={() => toggleSort('name')} className="col-span-5 text-left hover:opacity-100">Name{sortArrow('name')}</button>
+                    <button onClick={() => toggleSort('fileType')} className="col-span-3 text-left hover:opacity-100">Type{sortArrow('fileType')}</button>
+                    <button onClick={() => toggleSort('modifiedEpoch')} className="col-span-2 text-left hover:opacity-100">Modified{sortArrow('modifiedEpoch')}</button>
+                    <button onClick={() => toggleSort('sizeBytes')} className="col-span-2 text-right hover:opacity-100">Size{sortArrow('sizeBytes')}</button>
+                  </div>
                   {visibleItems.map((item) => (
                     <div
                       key={item.id}
                       onClick={() => setSelected(item)}
                       onDoubleClick={() => (item.isDir ? navigateTo(item.path) : openNative(item.path))}
+                      onContextMenu={(e) => openContextMenu(e, item)}
                       className="grid grid-cols-12 gap-2 items-center px-3 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-white/10"
-                      style={{ background: selected?.id === item.id ? 'var(--surface-active)' : 'transparent' }}
+                      style={{
+                        background: selected?.id === item.id ? 'var(--surface-active)' : 'transparent',
+                        opacity: clipboard?.mode === 'cut' && clipboard.path === item.path ? 0.5 : 1,
+                      }}
                     >
-                      <div className="col-span-7 flex items-center gap-2 min-w-0">
+                      <div className="col-span-5 flex items-center gap-2 min-w-0">
                         {item.isDir ? <Folder className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} /> : <FileText className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-2)' }} />}
-                        <span className="truncate font-medium">{item.name}</span>
+                        {renamingPath === item.path ? (
+                          <input
+                            autoFocus
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onBlur={commitRename}
+                            onClick={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitRename();
+                              else if (e.key === 'Escape') setRenamingPath(null);
+                            }}
+                            className="flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs outline-none"
+                            style={{ background: 'var(--surface)', border: '1px solid var(--accent)' }}
+                          />
+                        ) : (
+                          <span className="truncate font-medium">{item.name}</span>
+                        )}
                       </div>
                       <div className="col-span-3 truncate text-[11px]" style={{ color: 'var(--text-secondary)' }}>{item.fileType}</div>
+                      <div className="col-span-2 truncate font-mono text-[10.5px]" style={{ color: 'var(--text-muted)' }}>{formatDate(item.modifiedEpoch)}</div>
                       <div className="col-span-2 text-right font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>{formatBytes(item.sizeBytes)}</div>
                     </div>
                   ))}
@@ -503,20 +897,43 @@ export default function App() {
             {/* Dual-Pane Secondary Pane */}
             {viewMode === 'dual' && (
               <div className="flex-1 flex flex-col min-w-0 overflow-hidden" style={{ borderLeft: '1px solid var(--border)' }}>
-                <div className="flex items-center justify-between px-3 py-1.5 text-xs font-mono" style={{ borderBottom: '1px solid var(--border)' }}>
+                <div className="flex items-center justify-between gap-1 px-3 py-1.5 text-xs font-mono" style={{ borderBottom: '1px solid var(--border)' }}>
                   <span className="truncate">{secondaryPath}</span>
-                  <button
-                    onClick={async () => {
-                      if (!selected) return;
-                      await copyItem(selected.path, secondaryPath);
-                      listDir(secondaryPath).then(setSecondaryListing);
-                      notify(`Copied ${selected.name}`);
-                    }}
-                    className="px-2 py-0.5 rounded text-[11px] font-sans"
-                    style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-                  >
-                    Copy →
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={async () => {
+                        if (!selected) return;
+                        try {
+                          await copyItem(selected.path, secondaryPath);
+                          listDir(secondaryPath).then(setSecondaryListing);
+                          notify(`Copied ${selected.name}`);
+                        } catch (err) {
+                          notify(String(err));
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded text-[11px] font-sans"
+                      style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                    >
+                      Copy →
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (!selected) return;
+                        try {
+                          await moveItem(selected.path, secondaryPath);
+                          await refreshActiveDir();
+                          listDir(secondaryPath).then(setSecondaryListing);
+                          notify(`Moved ${selected.name}`);
+                        } catch (err) {
+                          notify(String(err));
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded text-[11px] font-sans"
+                      style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+                    >
+                      Move →
+                    </button>
+                  </div>
                 </div>
                 <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
                   {(secondaryListing?.items ?? []).map((item) => (
@@ -543,9 +960,19 @@ export default function App() {
                     <div className="text-xs font-semibold truncate">{selected.name}</div>
                     <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{selected.fileType} · {formatBytes(selected.sizeBytes)}</div>
                   </div>
-                  <pre className="flex-1 p-2.5 rounded-xl text-[10.5px] font-mono overflow-auto whitespace-pre-wrap" style={{ background: 'var(--code-bg)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
-                    {preview?.content ?? 'Loading preview...'}
-                  </pre>
+                  {preview?.previewKind === 'image' && preview.mime ? (
+                    <div className="flex-1 rounded-xl overflow-hidden flex items-center justify-center p-2" style={{ background: 'var(--code-bg)', border: '1px solid var(--border)' }}>
+                      <img
+                        src={`data:${preview.mime};base64,${preview.content}`}
+                        alt={selected.name}
+                        className="max-w-full max-h-full object-contain rounded-lg"
+                      />
+                    </div>
+                  ) : (
+                    <pre className="flex-1 p-2.5 rounded-xl text-[10.5px] font-mono overflow-auto whitespace-pre-wrap" style={{ background: 'var(--code-bg)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+                      {preview?.content ?? 'Loading preview...'}
+                    </pre>
+                  )}
                   <div className="grid grid-cols-3 gap-1.5 pt-2.5">
                     <button
                       onClick={() => { navigator.clipboard?.writeText(selected.path); notify('Path copied'); }}
@@ -556,8 +983,13 @@ export default function App() {
                     </button>
                     <button
                       onClick={async () => {
-                        await compressZip(selected.path, `${selected.path}.zip`);
-                        notify('ZIP created');
+                        try {
+                          await compressZip(selected.path, `${selected.path}.zip`);
+                          await refreshActiveDir();
+                          notify('ZIP created');
+                        } catch (err) {
+                          notify(String(err));
+                        }
                       }}
                       className="flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px]"
                       style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
@@ -565,11 +997,7 @@ export default function App() {
                       <Archive className="w-3 h-3" /> ZIP
                     </button>
                     <button
-                      onClick={async () => {
-                        await deleteToTrash(selected.path);
-                        listDir(activeTab.path).then(setListing);
-                        notify('Moved to Recycle Bin');
-                      }}
+                      onClick={() => handleDelete(selected)}
                       className="flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px] bg-red-500/15 text-red-400"
                     >
                       <Trash2 className="w-3 h-3" /> Trash
@@ -583,6 +1011,134 @@ export default function App() {
           )}
         </div>
       </main>
+
+      {/* Right-Click Context Menu */}
+      {contextMenu && (
+        <div
+          className="fixed z-50 w-52 glass-modal p-1.5 text-xs space-y-0.5"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {contextMenu.item && (
+            <>
+              <button
+                onClick={() => {
+                  const it = contextMenu.item!;
+                  setContextMenu(null);
+                  if (it.isDir) navigateTo(it.path);
+                  else openNative(it.path);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+              >
+                <ExternalLink className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Open</span>
+              </button>
+              <button
+                onClick={() => {
+                  const it = contextMenu.item!;
+                  setContextMenu(null);
+                  startRename(it);
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+              >
+                <span className="flex items-center gap-2"><Pencil className="w-3.5 h-3.5" /> Rename</span>
+                <span className="text-[10px] opacity-55">F2</span>
+              </button>
+              <button
+                onClick={() => {
+                  const it = contextMenu.item!;
+                  setContextMenu(null);
+                  setClipboard({ mode: 'cut', path: it.path, name: it.name });
+                  notify(`Cut ${it.name}`);
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+              >
+                <span className="flex items-center gap-2"><Scissors className="w-3.5 h-3.5" /> Cut</span>
+                <span className="text-[10px] opacity-55">Ctrl+X</span>
+              </button>
+              <button
+                onClick={() => {
+                  const it = contextMenu.item!;
+                  setContextMenu(null);
+                  setClipboard({ mode: 'copy', path: it.path, name: it.name });
+                  notify(`Copied ${it.name}`);
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+              >
+                <span className="flex items-center gap-2"><Copy className="w-3.5 h-3.5" /> Copy</span>
+                <span className="text-[10px] opacity-55">Ctrl+C</span>
+              </button>
+            </>
+          )}
+          {clipboard && (
+            <button
+              onClick={() => {
+                const target = contextMenu.item?.isDir ? contextMenu.item.path : activeTab.path;
+                setContextMenu(null);
+                handlePaste(target);
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+            >
+              <span className="flex items-center gap-2"><Clipboard className="w-3.5 h-3.5" /> Paste</span>
+              <span className="text-[10px] opacity-55">Ctrl+V</span>
+            </button>
+          )}
+          <button
+            onClick={() => {
+              const dir = contextMenu.item?.isDir ? contextMenu.item.path : activeTab.path;
+              setContextMenu(null);
+              openTerminal(dir).catch((err) => notify(String(err)));
+            }}
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+          >
+            <Terminal className="w-3.5 h-3.5" />
+            <span>Open in Terminal</span>
+          </button>
+          {contextMenu.item && (
+            <>
+              <button
+                onClick={async () => {
+                  const it = contextMenu.item!;
+                  setContextMenu(null);
+                  try {
+                    await compressZip(it.path, `${it.path}.zip`);
+                    await refreshActiveDir();
+                    notify('ZIP created');
+                  } catch (err) {
+                    notify(String(err));
+                  }
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>Compress to ZIP</span>
+              </button>
+              <button
+                onClick={() => {
+                  const it = contextMenu.item!;
+                  setContextMenu(null);
+                  showProperties(it.path).catch((err) => notify(String(err)));
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+              >
+                <Info className="w-3.5 h-3.5" />
+                <span>Properties</span>
+              </button>
+              <button
+                onClick={() => {
+                  const it = contextMenu.item!;
+                  setContextMenu(null);
+                  handleDelete(it);
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-red-400 hover:bg-red-500/15"
+              >
+                <span className="flex items-center gap-2"><Trash2 className="w-3.5 h-3.5" /> Move to Recycle Bin</span>
+                <span className="text-[10px] opacity-65">Del</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Settings & Live Surface Customizer Drawer */}
       {showSettings && (

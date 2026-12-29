@@ -4,15 +4,24 @@ import type {
   FilePreview,
   NaveraConfig,
   SearchResponse,
+  SpecialFolder,
   UpdateInfo,
 } from './types';
 import { CURRENT_VERSION } from './releaseNotes';
+
+type UnlistenFn = () => void;
 
 declare global {
   interface Window {
     __TAURI__?: {
       core?: {
         invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+      };
+      event?: {
+        listen: <T>(
+          event: string,
+          handler: (event: { payload: T }) => void
+        ) => Promise<UnlistenFn>;
       };
     };
   }
@@ -34,6 +43,15 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return window.__TAURI__!.core!.invoke<T>(cmd, args);
 }
 
+const DEMO_SPECIAL_FOLDERS: SpecialFolder[] = [
+  { id: 'desktop', label: 'Desktop', path: 'C:\\Users\\Demo\\Desktop' },
+  { id: 'downloads', label: 'Downloads', path: 'C:\\Users\\Demo\\Downloads' },
+  { id: 'documents', label: 'Documents', path: 'C:\\Users\\Demo\\Documents' },
+  { id: 'pictures', label: 'Pictures', path: 'C:\\Users\\Demo\\Pictures' },
+  { id: 'music', label: 'Music', path: 'C:\\Users\\Demo\\Music' },
+  { id: 'videos', label: 'Videos', path: 'C:\\Users\\Demo\\Videos' },
+];
+
 const DEMO_DRIVES: DriveInfo[] = [
   { letter: 'C:', label: 'Local Disk (C:)', path: 'C:\\', totalBytes: 1_000_000_000_000, freeBytes: 312_000_000_000, usedPercent: 68 },
   { letter: 'D:', label: 'Projects (D:)', path: 'D:\\', totalBytes: 1_000_000_000_000, freeBytes: 580_000_000_000, usedPercent: 42 },
@@ -45,9 +63,9 @@ const DEMO_DIRS: Record<string, DirListing> = {
     parent: null,
     items: [
       { id: '1', name: 'crates', path: 'C:\\crates', isDir: true, ext: '', fileType: 'Folder', sizeBytes: 0, modifiedEpoch: 1767000000, isHidden: false },
-      { id: '2', name: 'Cargo.toml', path: 'C:\\Cargo.toml', isDir: false, ext: 'toml', fileType: 'TOML Config', sizeBytes: 1420, modifiedEpoch: 1767000000, isHidden: false },
-      { id: '3', name: 'main.rs', path: 'C:\\main.rs', isDir: false, ext: 'rs', fileType: 'Rust Source', sizeBytes: 9840, modifiedEpoch: 1767000000, isHidden: false },
-      { id: '4', name: 'README.md', path: 'C:\\README.md', isDir: false, ext: 'md', fileType: 'Markdown', sizeBytes: 4320, modifiedEpoch: 1767000000, isHidden: false },
+      { id: '2', name: 'Cargo.toml', path: 'C:\\Cargo.toml', isDir: false, ext: 'toml', fileType: 'TOML Config', sizeBytes: 1420, modifiedEpoch: 1767001200, isHidden: false },
+      { id: '3', name: 'main.rs', path: 'C:\\main.rs', isDir: false, ext: 'rs', fileType: 'Rust Source', sizeBytes: 9840, modifiedEpoch: 1767002400, isHidden: false },
+      { id: '4', name: 'README.md', path: 'C:\\README.md', isDir: false, ext: 'md', fileType: 'Markdown', sizeBytes: 4320, modifiedEpoch: 1767003600, isHidden: false },
     ],
   },
   'D:\\': {
@@ -60,6 +78,11 @@ const DEMO_DIRS: Record<string, DirListing> = {
   },
 };
 
+export async function getSpecialFolders(): Promise<SpecialFolder[]> {
+  if (isTauri()) return tauriInvoke<SpecialFolder[]>('cmd_get_special_folders');
+  return DEMO_SPECIAL_FOLDERS;
+}
+
 export async function listDrives(): Promise<DriveInfo[]> {
   if (isTauri()) return tauriInvoke<DriveInfo[]>('cmd_list_drives');
   return DEMO_DRIVES;
@@ -67,15 +90,17 @@ export async function listDrives(): Promise<DriveInfo[]> {
 
 export async function listDir(path: string): Promise<DirListing> {
   if (isTauri()) return tauriInvoke<DirListing>('cmd_list_dir', { path });
-  return DEMO_DIRS[path] ?? DEMO_DIRS['C:\\'];
+  return DEMO_DIRS[path] ?? { ...DEMO_DIRS['C:\\'], path };
 }
 
 export async function readPreview(path: string): Promise<FilePreview> {
   if (isTauri()) return tauriInvoke<FilePreview>('cmd_read_preview', { path });
   return {
     path,
+    previewKind: 'text',
     isText: true,
     content: `// Preview of ${path}\n// Run inside Tauri desktop shell for live NTFS file reads.`,
+    mime: 'text/plain',
     truncated: false,
   };
 }
@@ -85,9 +110,24 @@ export async function createFolder(parent: string, name: string): Promise<string
   return `${parent}\\${name}`;
 }
 
+export async function renameItem(path: string, newName: string): Promise<string> {
+  if (isTauri()) return tauriInvoke<string>('cmd_rename_item', { path, newName });
+  return newName;
+}
+
 export async function copyItem(src: string, dstDir: string): Promise<string> {
   if (isTauri()) return tauriInvoke<string>('cmd_copy_item', { src, dstDir });
   return `${dstDir}\\copied`;
+}
+
+export async function moveItem(src: string, dstDir: string): Promise<string> {
+  if (isTauri()) return tauriInvoke<string>('cmd_move_item', { src, dstDir });
+  return `${dstDir}\\moved`;
+}
+
+export async function undoLast(): Promise<string> {
+  if (isTauri()) return tauriInvoke<string>('cmd_undo_last');
+  return 'Nothing to undo in browser demo mode';
 }
 
 export async function deleteToTrash(path: string): Promise<void> {
@@ -101,6 +141,27 @@ export async function compressZip(src: string, destZip: string): Promise<string>
 
 export async function openNative(path: string): Promise<void> {
   if (isTauri()) return tauriInvoke<void>('cmd_open_native', { path });
+}
+
+export async function openTerminal(dirPath: string): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_open_terminal', { dirPath });
+}
+
+export async function showProperties(path: string): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_show_properties', { path });
+}
+
+export async function watchDir(path: string): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_watch_dir', { path });
+}
+
+export async function onDirChanged(cb: (changedPath: string) => void): Promise<UnlistenFn> {
+  if (window.__TAURI__?.event?.listen) {
+    return window.__TAURI__.event.listen<string>('navera-dir-changed', (ev) => {
+      cb(ev.payload);
+    });
+  }
+  return () => {};
 }
 
 export async function searchIndex(query: string): Promise<SearchResponse> {
@@ -132,4 +193,16 @@ export async function checkUpdates(): Promise<UpdateInfo> {
     setupDownloadUrl: null,
     changelog: 'You are running the latest version of Navera.',
   };
+}
+
+export async function winMinimize(): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_win_minimize');
+}
+
+export async function winToggleMaximize(): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_win_toggle_maximize');
+}
+
+export async function winClose(): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_win_close');
 }

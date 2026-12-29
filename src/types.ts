@@ -1,5 +1,7 @@
 export type ThemeName = 'liquid' | 'carbon' | 'light';
 export type ViewMode = 'list' | 'grid' | 'dual';
+export type SortField = 'name' | 'fileType' | 'sizeBytes' | 'modifiedEpoch';
+export type SortDir = 'asc' | 'desc';
 
 export interface SurfacePrefs {
   radius: number;
@@ -17,6 +19,12 @@ export interface NaveraConfig {
   liquid: SurfacePrefs;
   carbon: SurfacePrefs;
   light: SurfacePrefs;
+}
+
+export interface SpecialFolder {
+  id: string;
+  label: string;
+  path: string;
 }
 
 export interface DriveInfo {
@@ -48,8 +56,10 @@ export interface DirListing {
 
 export interface FilePreview {
   path: string;
+  previewKind: 'text' | 'image' | 'binary' | 'dir' | string;
   isText: boolean;
   content: string;
+  mime: string | null;
   truncated: boolean;
 }
 
@@ -76,4 +86,10 @@ export interface UpdateInfo {
   releaseUrl: string;
   setupDownloadUrl: string | null;
   changelog: string;
+}
+
+export interface ClipboardState {
+  mode: 'copy' | 'cut';
+  path: string;
+  name: string;
 }
