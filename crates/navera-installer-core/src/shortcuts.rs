@@ -15,12 +15,12 @@ pub fn create_shortcuts(
         let mut script = String::from("$ws = New-Object -ComObject WScript.Shell;");
         if desktop {
             script.push_str(&format!(
-                "$d = [Environment]::GetFolderPath('Desktop');                  $s = $ws.CreateShortcut("$d\\Navera.lnk");                  $s.TargetPath = '{target_str}';                  $s.WorkingDirectory = '{work_str}';                  $s.Description = 'Navera — Native Rust File Explorer';                  $s.Save();"
+                r#"$d = [Environment]::GetFolderPath('Desktop'); $s = $ws.CreateShortcut("$d\Navera.lnk"); $s.TargetPath = '{target_str}'; $s.WorkingDirectory = '{work_str}'; $s.Description = 'Navera - Native Rust File Explorer'; $s.Save();"#
             ));
         }
         if start_menu {
             script.push_str(&format!(
-                "$p = Join-Path ([Environment]::GetFolderPath('Programs')) 'Navera';                  New-Item -ItemType Directory -Force -Path $p | Out-Null;                  $s = $ws.CreateShortcut("$p\\Navera.lnk");                  $s.TargetPath = '{target_str}';                  $s.WorkingDirectory = '{work_str}';                  $s.Save();"
+                r#"$p = Join-Path ([Environment]::GetFolderPath('Programs')) 'Navera'; New-Item -ItemType Directory -Force -Path $p | Out-Null; $s = $ws.CreateShortcut("$p\Navera.lnk"); $s.TargetPath = '{target_str}'; $s.WorkingDirectory = '{work_str}'; $s.Save();"#
             ));
         }
         let _ = Command::new("powershell.exe")
