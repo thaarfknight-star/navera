@@ -1,0 +1,24 @@
+[package]
+name = "navera-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "navera_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "navera-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+navera-fs = { path = "../navera-fs" }
+navera-mft = { path = "../navera-mft" }
+navera-win32 = { path = "../navera-win32" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "dynamic-acl", "image-png"] }

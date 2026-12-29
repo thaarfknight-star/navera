@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Navera Setup</title>
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', Inter, sans-serif; }
+    body {
+      margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: transparent; color: #f8fafc; overflow: hidden; user-select: none;
+    }
+    .card {
+      width: 100%; height: 100%; padding: 28px; border-radius: 24px;
+      background: linear-gradient(145deg, rgba(13, 17, 26, 0.94), rgba(18, 24, 38, 0.92));
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: inset 1.5px 1.5px 0 rgba(255,255,255,0.28), 0 18px 48px rgba(0,0,0,0.55);
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .header { display: flex; align-items: center; justify-content: space-between; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .badge { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: rgba(232,106,51,0.18); color: #fb923c; }
+    .title { font-size: 20px; font-weight: 700; margin: 0; }
+    .sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+    .field { margin-top: 16px; }
+    .row { display: flex; gap: 8px; margin-top: 6px; }
+    input[type="text"] {
+      flex: 1; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(148,163,184,0.22);
+      background: rgba(255,255,255,0.06); color: #f8fafc; font-size: 12px; outline: none;
+    }
+    button {
+      border: none; border-radius: 10px; padding: 9px 16px; font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    .btn-primary { background: #e86a33; color: #fff; }
+    .btn-danger { background: #ef4444; color: #fff; }
+    .btn-ghost { background: rgba(255,255,255,0.08); color: #e2e8f0; }
+    .checks { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; font-size: 12px; color: #cbd5e1; }
+    .checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+    .progress-wrap { margin-top: 16px; }
+    .bar { height: 7px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
+    .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #e86a33, #38bdf8); transition: width 0.2s; }
+    .status { font-size: 11px; color: #94a3b8; margin-top: 6px; }
+    .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card" data-tauri-drag-region>
+    <div>
+      <div class="header">
+        <div class="brand">
+          <div>
+            <h1 class="title" id="modeTitle">Install Navera</h1>
+            <div class="sub">Native Rust File Explorer &amp; Liquid Glass Shell</div>
+          </div>
+        </div>
+        <span class="badge" id="verBadge">v0.1.0</span>
+      </div>
+
+      <div class="field" id="pathSection">
+        <div style="font-size:11px;color:#94a3b8;">Installation Folder</div>
+        <div class="row">
+          <input id="dirInput" type="text" value="C:\Users\You\AppData\Local\Programs\Navera" />
+          <button class="btn-ghost" id="browseBtn">Browse</button>
+        </div>
+      </div>
+
+      <div class="checks" id="installChecks">
+        <label><input type="checkbox" id="chkDesktop" checked /> Create Desktop shortcut</label>
+        <label><input type="checkbox" id="chkStart" checked /> Add to Windows Start Menu</label>
+      </div>
+
+      <div class="checks" id="uninstallChecks" style="display:none;">
+        <label><input type="checkbox" id="chkRemoveSettings" /> Also remove saved themes &amp; Liquid Glass settings</label>
+      </div>
+
+      <div class="progress-wrap">
+        <div class="bar"><div class="bar-fill" id="barFill"></div></div>
+        <div class="status" id="statusText">Ready to begin.</div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <button class="btn-ghost" id="closeBtn">Close</button>
+      <button class="btn-primary" id="actionBtn">Install Navera</button>
+    </div>
+  </div>
+
+  <script>
+    const invoke = window.__TAURI__?.core?.invoke;
+    const listen = window.__TAURI__?.event?.listen;
+    let mode = 'install';
+
+    async function init() {
+      if (!invoke) return;
+      const ctx = await invoke('get_setup_context');
+      mode = ctx.mode;
+      document.getElementById('verBadge').textContent = 'v' + ctx.version;
+      document.getElementById('dirInput').value = ctx.defaultDir;
+      if (mode === 'uninstall') {
+        document.getElementById('modeTitle').textContent = 'Uninstall Navera';
+        document.getElementById('installChecks').style.display = 'none';
+        document.getElementById('uninstallChecks').style.display = 'flex';
+        const btn = document.getElementById('actionBtn');
+        btn.textContent = 'Uninstall';
+        btn.className = 'btn-danger';
+      } else if (mode === 'update') {
+        document.getElementById('modeTitle').textContent = 'Update / Repair Navera';
+        document.getElementById('actionBtn').textContent = 'Update Now';
+      }
+      if (listen) {
+        listen('setup-progress', (e) => {
+          document.getElementById('barFill').style.width = e.payload.percent + '%';
+          document.getElementById('statusText').textContent = e.payload.step;
+        });
+      }
+    }
+
+    document.getElementById('browseBtn').addEventListener('click', async () => {
+      if (!invoke) return;
+      const picked = await invoke('pick_install_dir');
+      if (picked) document.getElementById('dirInput').value = picked;
+    });
+
+    document.getElementById('actionBtn').addEventListener('click', async () => {
+      if (!invoke) return;
+      const installDir = document.getElementById('dirInput').value;
+      try {
+        if (mode === 'uninstall') {
+          await invoke('start_uninstall', {
+            opts: { installDir, removeUserSettings: document.getElementById('chkRemoveSettings').checked }
+          });
+        } else {
+          await invoke('start_install', {
+            opts: {
+              installDir,
+              createDesktopShortcut: document.getElementById('chkDesktop').checked,
+              createStartMenuShortcut: document.getElementById('chkStart').checked,
+              launchAfterInstall: true
+            }
+          });
+        }
+      } catch (err) {
+        document.getElementById('statusText').textContent = 'Error: ' + err;
+      }
+    });
+
+    document.getElementById('closeBtn').addEventListener('click', () => window.close());
+    init();
+  </script>
+</body>
+</html>
