@@ -19,6 +19,7 @@ tauri-build = { version = "2", features = [] }
 navera-fs = { path = "../navera-fs" }
 navera-mft = { path = "../navera-mft" }
 navera-win32 = { path = "../navera-win32" }
+notify = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tauri = { version = "2", default-features = false, features = ["wry", "compression", "dynamic-acl", "image-png"] }

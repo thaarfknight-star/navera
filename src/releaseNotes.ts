@@ -4,9 +4,20 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const CURRENT_VERSION = '0.1.0';
+export const CURRENT_VERSION = '0.2.0';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '0.2.0',
+    date: '2026-12-30',
+    highlights: [
+      'Phase 1 Complete Native File Explorer: Quick Access special folders (Desktop, Downloads, Documents, Pictures, Music, Videos) in sidebar.',
+      'Full file operations with Cut/Copy/Paste, Move (with cross-drive fallback), inline Rename (F2), and 50-step Undo stack (Ctrl+Z).',
+      'Live OS directory watcher (notify) auto-refreshing open tabs on external file changes.',
+      'Right-click Context Menu with Open, Open in Terminal (Windows Terminal / cmd), Rename, Cut/Copy/Paste, Compress ZIP, Windows Properties, and Recycle Bin.',
+      'Sortable columns (Name, Type, Size, Modified), editable address bar, live image thumbnail preview in Inspector, and working frameless window controls.',
+    ],
+  },
   {
     version: '0.1.0',
     date: '2026-12-30',
