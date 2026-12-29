@@ -102,8 +102,9 @@ pub fn open_in_terminal(dir_path: &str) -> Result<(), String> {
         if Command::new("wt.exe").args(["-d", dir_path]).spawn().is_ok() {
             return Ok(());
         }
+        let cd_cmd = format!(r#"cd /d "{}""#, dir_path);
         Command::new("cmd.exe")
-            .args(["/C", "start", "cmd.exe", "/K", &format!("cd /d "{}"", dir_path)])
+            .args(["/C", "start", "cmd.exe", "/K", &cd_cmd])
             .spawn()
             .map_err(|e| format!("Failed to open terminal: {e}"))?;
         Ok(())
