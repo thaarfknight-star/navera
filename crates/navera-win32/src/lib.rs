@@ -1,3 +1,10 @@
+pub mod integration;
+
+pub use integration::{
+    get_integration_status, parse_initial_dir_arg, set_context_menu_enabled,
+    set_default_explorer_enabled, uninstall_all_integrations, WindowsIntegrationStatus,
+};
+
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0] - 2026-12-30
+
+### What's New (Phase 3 — Deep Reversible Windows Integration & Drag & Drop)
+- **Reversible Shell Context Menu (`Open in Navera`)**: Per-user HKCU registry integration (`navera-win32/src/integration.rs`) adding `"Open in Navera"` to folders, folder backgrounds, and drives with one-click toggle in Settings (no admin rights required).
+- **Reversible Default Explorer (`Win+E`) Override**: Safe HKCU-only Folder shell handler that backs up any previous command and restores stock Windows Explorer cleanly when turned off.
+- **CLI Path Launch**: Launching `navera.exe "<folder>"` opens directly into the requested folder.
+- **In-App Drag & Drop**: Drag files/folders onto subfolders, sidebar Quick Access/Drives, or the Dual-Pane secondary pane to Move (or hold `Ctrl` to Copy), backed by the 50-step Undo stack.
+
 ## [0.3.0] - 2026-12-30
 
 ### What's New (Phase 2 — Real NTFS MFT / USN Journal & Global `Alt+Space` Launcher)

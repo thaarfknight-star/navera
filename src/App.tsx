@@ -46,7 +46,9 @@ import {
   DEFAULT_CONFIG,
   deleteToTrash,
   getIndexStats,
+  getInitialPath,
   getSpecialFolders,
+  getWindowsIntegration,
   indexAllDrives,
   listDir,
   listDrives,
@@ -61,6 +63,8 @@ import {
   renameItem,
   saveConfig,
   searchIndex,
+  setContextMenuEnabled,
+  setDefaultExplorerEnabled,
   showProperties,
   undoLast,
   watchDir,
@@ -85,6 +89,7 @@ import type {
   ThemeName,
   UpdateInfo,
   ViewMode,
+  WindowsIntegrationStatus,
 } from './types';
 
 interface TabItem {
@@ -172,6 +177,12 @@ export default function App() {
   const [editingPath, setEditingPath] = useState(false);
   const [pathDraft, setPathDraft] = useState('');
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [winIntegration, setWinIntegration] = useState<WindowsIntegrationStatus>({
+    contextMenuEnabled: false,
+    defaultExplorerEnabled: false,
+    exePath: 'navera.exe',
+  });
+  const [dragOverPath, setDragOverPath] = useState<string | null>(null);
 
   const toastTimer = useRef<number | null>(null);
   const refreshTimer = useRef<number | null>(null);
@@ -260,13 +271,12 @@ export default function App() {
     loadConfig().then(setConfig).catch(() => {});
     getSpecialFolders().then(setSpecialFolders).catch(() => {});
     getIndexStats().then(setIndexStats).catch(() => {});
-    listDrives().then((d) => {
+    getWindowsIntegration().then(setWinIntegration).catch(() => {});
+    Promise.all([listDrives(), getInitialPath()]).then(([d, cliPath]) => {
       setDrives(d);
-      if (d.length > 0) {
-        const first = d[0].path;
-        setTabs([{ id: 't1', path: first, history: [first], histIdx: 0 }]);
-        if (d.length > 1) setSecondaryPath(d[1].path);
-      }
+      const start = cliPath || d[0]?.path || 'C:\\';
+      setTabs([{ id: 't1', path: start, history: [start], histIdx: 0 }]);
+      if (d.length > 1) setSecondaryPath(d[1].path);
     });
   }, []);
 
@@ -507,6 +517,34 @@ export default function App() {
       return sortDir === 'asc' ? cmp : -cmp;
     });
   }, [listing, filterText, sortField, sortDir]);
+
+  const handleDragStart = (e: React.DragEvent, item: FileEntry) => {
+    e.dataTransfer.setData('application/x-navera-path', item.path);
+    e.dataTransfer.setData('application/x-navera-name', item.name);
+    e.dataTransfer.effectAllowed = 'copyMove';
+  };
+
+  const handleDropTo = async (e: React.DragEvent, destDir: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverPath(null);
+    const srcPath = e.dataTransfer.getData('application/x-navera-path');
+    const srcName = e.dataTransfer.getData('application/x-navera-name') || srcPath;
+    if (!srcPath || srcPath === destDir) return;
+    try {
+      if (e.ctrlKey || e.metaKey) {
+        await copyItem(srcPath, destDir);
+        notify(`Copied ${srcName}`);
+      } else {
+        await moveItem(srcPath, destDir);
+        notify(`Moved ${srcName}`);
+      }
+      await refreshActiveDir();
+      if (viewMode === 'dual') listDir(secondaryPath).then(setSecondaryListing).catch(() => {});
+    } catch (err) {
+      notify(String(err));
+    }
+  };
 
   const openContextMenu = (e: React.MouseEvent, item: FileEntry | null) => {
     e.preventDefault();
@@ -790,8 +828,14 @@ export default function App() {
                       <button
                         key={sf.id}
                         onClick={() => navigateTo(sf.path)}
+                        onDragOver={(e) => { e.preventDefault(); setDragOverPath(sf.path); }}
+                        onDragLeave={() => setDragOverPath(null)}
+                        onDrop={(e) => handleDropTo(e, sf.path)}
                         className="w-full px-2 py-1.5 rounded-lg text-left text-xs flex items-center gap-2 hover:bg-white/10"
-                        style={{ background: activeTab.path === sf.path ? 'var(--surface-active)' : 'transparent' }}
+                        style={{
+                          background: dragOverPath === sf.path ? 'var(--accent-soft)' : activeTab.path === sf.path ? 'var(--surface-active)' : 'transparent',
+                          outline: dragOverPath === sf.path ? '1px dashed var(--accent)' : 'none',
+                        }}
                       >
                         {specialFolderIcon(sf.id)}
                         <span className="truncate font-medium">{sf.label}</span>
@@ -808,8 +852,14 @@ export default function App() {
                     <button
                       key={d.path}
                       onClick={() => navigateTo(d.path)}
+                      onDragOver={(e) => { e.preventDefault(); setDragOverPath(d.path); }}
+                      onDragLeave={() => setDragOverPath(null)}
+                      onDrop={(e) => handleDropTo(e, d.path)}
                       className="w-full p-2 rounded-lg text-left text-xs space-y-1 hover:bg-white/10"
-                      style={{ background: activeTab.path === d.path ? 'var(--surface-active)' : 'transparent' }}
+                      style={{
+                        background: dragOverPath === d.path ? 'var(--accent-soft)' : activeTab.path === d.path ? 'var(--surface-active)' : 'transparent',
+                        outline: dragOverPath === d.path ? '1px dashed var(--accent)' : 'none',
+                      }}
                     >
                       <div className="flex items-center justify-between">
                         <span className="flex items-center gap-1.5 font-medium truncate"><HardDrive className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} /><span className="truncate">{d.label}</span></span>
@@ -839,12 +889,18 @@ export default function App() {
                   {visibleItems.map((item) => (
                     <div
                       key={item.id}
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, item)}
+                      onDragOver={(e) => { if (item.isDir) { e.preventDefault(); setDragOverPath(item.path); } }}
+                      onDragLeave={() => setDragOverPath(null)}
+                      onDrop={(e) => { if (item.isDir) handleDropTo(e, item.path); }}
                       onClick={() => setSelected(item)}
                       onDoubleClick={() => (item.isDir ? navigateTo(item.path) : openNative(item.path))}
                       onContextMenu={(e) => openContextMenu(e, item)}
                       className="p-3 rounded-xl cursor-pointer flex flex-col items-center text-center gap-2 hover:bg-white/10"
                       style={{
-                        background: selected?.id === item.id ? 'var(--surface-active)' : 'transparent',
+                        background: dragOverPath === item.path ? 'var(--accent-soft)' : selected?.id === item.id ? 'var(--surface-active)' : 'transparent',
+                        outline: dragOverPath === item.path ? '1px dashed var(--accent)' : 'none',
                         opacity: clipboard?.mode === 'cut' && clipboard.path === item.path ? 0.5 : 1,
                       }}
                     >
@@ -881,12 +937,18 @@ export default function App() {
                   {visibleItems.map((item) => (
                     <div
                       key={item.id}
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, item)}
+                      onDragOver={(e) => { if (item.isDir) { e.preventDefault(); setDragOverPath(item.path); } }}
+                      onDragLeave={() => setDragOverPath(null)}
+                      onDrop={(e) => { if (item.isDir) handleDropTo(e, item.path); }}
                       onClick={() => setSelected(item)}
                       onDoubleClick={() => (item.isDir ? navigateTo(item.path) : openNative(item.path))}
                       onContextMenu={(e) => openContextMenu(e, item)}
                       className="grid grid-cols-12 gap-2 items-center px-3 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-white/10"
                       style={{
-                        background: selected?.id === item.id ? 'var(--surface-active)' : 'transparent',
+                        background: dragOverPath === item.path ? 'var(--accent-soft)' : selected?.id === item.id ? 'var(--surface-active)' : 'transparent',
+                        outline: dragOverPath === item.path ? '1px dashed var(--accent)' : 'none',
                         opacity: clipboard?.mode === 'cut' && clipboard.path === item.path ? 0.5 : 1,
                       }}
                     >
@@ -960,7 +1022,13 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+                <div
+                  className="flex-1 overflow-y-auto p-2 space-y-0.5"
+                  onDragOver={(e) => { e.preventDefault(); setDragOverPath(secondaryPath); }}
+                  onDragLeave={() => setDragOverPath(null)}
+                  onDrop={(e) => handleDropTo(e, secondaryPath)}
+                  style={{ outline: dragOverPath === secondaryPath ? '1px dashed var(--accent)' : 'none' }}
+                >
                   {(secondaryListing?.items ?? []).map((item) => (
                     <div
                       key={item.id}
@@ -1222,6 +1290,50 @@ export default function App() {
                 />
               </div>
             ))}
+
+            <div className="pt-3 space-y-2.5" style={{ borderTop: '1px solid var(--border)' }}>
+              <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                Windows Integration (Reversible HKCU)
+              </div>
+              <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                <div>
+                  <div className="font-medium">Context Menu</div>
+                  <div className="text-[10.5px] opacity-65">Add "Open in Navera" to folders &amp; drives</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={winIntegration.contextMenuEnabled}
+                  onChange={async (e) => {
+                    try {
+                      const next = await setContextMenuEnabled(e.target.checked);
+                      setWinIntegration(next);
+                      notify(next.contextMenuEnabled ? 'Added "Open in Navera" to context menu' : 'Removed from context menu');
+                    } catch (err) {
+                      notify(String(err));
+                    }
+                  }}
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                <div>
+                  <div className="font-medium">Default Explorer (Win+E)</div>
+                  <div className="text-[10.5px] opacity-65">Safe per-user override with instant restore</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={winIntegration.defaultExplorerEnabled}
+                  onChange={async (e) => {
+                    try {
+                      const next = await setDefaultExplorerEnabled(e.target.checked);
+                      setWinIntegration(next);
+                      notify(next.defaultExplorerEnabled ? 'Navera set as default Explorer (reversible)' : 'Restored default Windows Explorer');
+                    } catch (err) {
+                      notify(String(err));
+                    }
+                  }}
+                />
+              </label>
+            </div>
           </div>
         </div>
       )}

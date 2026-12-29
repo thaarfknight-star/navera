@@ -7,6 +7,7 @@ import type {
   SearchResponse,
   SpecialFolder,
   UpdateInfo,
+  WindowsIntegrationStatus,
 } from './types';
 import { CURRENT_VERSION } from './releaseNotes';
 
@@ -255,4 +256,24 @@ export async function winToggleMaximize(): Promise<void> {
 
 export async function winClose(): Promise<void> {
   if (isTauri()) return tauriInvoke<void>('cmd_win_close');
+}
+
+export async function getInitialPath(): Promise<string | null> {
+  if (isTauri()) return tauriInvoke<string | null>('cmd_get_initial_path');
+  return null;
+}
+
+export async function getWindowsIntegration(): Promise<WindowsIntegrationStatus> {
+  if (isTauri()) return tauriInvoke<WindowsIntegrationStatus>('cmd_get_windows_integration');
+  return { contextMenuEnabled: false, defaultExplorerEnabled: false, exePath: 'navera.exe' };
+}
+
+export async function setContextMenuEnabled(enabled: boolean): Promise<WindowsIntegrationStatus> {
+  if (isTauri()) return tauriInvoke<WindowsIntegrationStatus>('cmd_set_context_menu', { enabled });
+  return { contextMenuEnabled: enabled, defaultExplorerEnabled: false, exePath: 'navera.exe' };
+}
+
+export async function setDefaultExplorerEnabled(enabled: boolean): Promise<WindowsIntegrationStatus> {
+  if (isTauri()) return tauriInvoke<WindowsIntegrationStatus>('cmd_set_default_explorer', { enabled });
+  return { contextMenuEnabled: false, defaultExplorerEnabled: enabled, exePath: 'navera.exe' };
 }

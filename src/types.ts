@@ -100,3 +100,9 @@ export interface ClipboardState {
   path: string;
   name: string;
 }
+
+export interface WindowsIntegrationStatus {
+  contextMenuEnabled: boolean;
+  defaultExplorerEnabled: boolean;
+  exePath: string;
+}
