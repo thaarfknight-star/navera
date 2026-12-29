@@ -1,17 +1,18 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Navera Setup",
-  "version": "0.4.0",
+  "version": "0.1.0",
   "identifier": "dev.tahaarefi.navera.setup",
   "build": {
     "frontendDist": "ui"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "title": "Navera Setup",
-        "width": 560,
-        "height": 420,
+        "width": 580,
+        "height": 560,
         "resizable": false,
         "decorations": false,
         "transparent": true,

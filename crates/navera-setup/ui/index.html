@@ -10,38 +10,55 @@
       background: transparent; color: #f8fafc; overflow: hidden; user-select: none;
     }
     .card {
-      width: 100%; height: 100%; padding: 28px; border-radius: 24px;
-      background: linear-gradient(145deg, rgba(13, 17, 26, 0.94), rgba(18, 24, 38, 0.92));
+      width: 100%; height: 100%; padding: 26px 28px; border-radius: 24px;
+      background: linear-gradient(145deg, rgba(13, 17, 26, 0.95), rgba(18, 24, 38, 0.93));
       border: 1px solid rgba(255, 255, 255, 0.14);
       box-shadow: inset 1.5px 1.5px 0 rgba(255,255,255,0.28), 0 18px 48px rgba(0,0,0,0.55);
       display: flex; flex-direction: column; justify-content: space-between;
     }
     .header { display: flex; align-items: center; justify-content: space-between; }
     .brand { display: flex; align-items: center; gap: 12px; }
-    .badge { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: rgba(232,106,51,0.18); color: #fb923c; }
+    .badge { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: rgba(232,106,51,0.18); color: #fb923c; font-weight: 600; }
     .title { font-size: 20px; font-weight: 700; margin: 0; }
     .sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
-    .field { margin-top: 16px; }
-    .row { display: flex; gap: 8px; margin-top: 6px; }
+    .section-label { font-size: 11px; color: #94a3b8; margin-bottom: 6px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+    .field { margin-top: 14px; }
+    .row { display: flex; gap: 8px; }
     input[type="text"] {
       flex: 1; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(148,163,184,0.22);
       background: rgba(255,255,255,0.06); color: #f8fafc; font-size: 12px; outline: none;
     }
+    .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .mode-opt {
+      padding: 11px 12px; border-radius: 12px; cursor: pointer;
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(148,163,184,0.2);
+      transition: border-color 0.15s, background 0.15s;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .mode-opt.active {
+      background: rgba(232,106,51,0.12);
+      border-color: #e86a33;
+    }
+    .mode-opt-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: #f8fafc; }
+    .mode-opt-desc { font-size: 11px; color: #94a3b8; line-height: 1.38; padding-left: 21px; }
+    .mode-opt input[type="radio"] { accent-color: #e86a33; margin: 0; }
     button {
       border: none; border-radius: 10px; padding: 9px 16px; font-size: 12px; font-weight: 600;
       cursor: pointer; transition: opacity 0.15s;
     }
     button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary { background: #e86a33; color: #fff; }
     .btn-danger { background: #ef4444; color: #fff; }
     .btn-ghost { background: rgba(255,255,255,0.08); color: #e2e8f0; }
-    .checks { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; font-size: 12px; color: #cbd5e1; }
+    .checks { display: flex; flex-direction: column; gap: 7px; margin-top: 12px; font-size: 12px; color: #cbd5e1; }
     .checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-    .progress-wrap { margin-top: 16px; }
+    .checks input[type="checkbox"] { accent-color: #e86a33; }
+    .progress-wrap { margin-top: 14px; }
     .bar { height: 7px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
     .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #e86a33, #38bdf8); transition: width 0.2s; }
     .status { font-size: 11px; color: #94a3b8; margin-top: 6px; }
-    .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
   </style>
 </head>
 <body>
@@ -58,20 +75,46 @@
       </div>
 
       <div class="field" id="pathSection">
-        <div style="font-size:11px;color:#94a3b8;">Installation Folder</div>
+        <div class="section-label">Installation Folder</div>
         <div class="row">
           <input id="dirInput" type="text" value="C:\Users\You\AppData\Local\Programs\Navera" />
           <button class="btn-ghost" id="browseBtn">Browse</button>
         </div>
       </div>
 
+      <div class="field" id="installModeSection">
+        <div class="section-label">How would you like to use Navera?</div>
+        <div class="mode-grid">
+          <label class="mode-opt active" id="optStandalone">
+            <div class="mode-opt-head">
+              <input type="radio" name="installMode" value="standalone" checked />
+              <span>Standalone App</span>
+            </div>
+            <div class="mode-opt-desc">
+              Install as a separate app alongside Windows File Explorer.
+            </div>
+          </label>
+          <label class="mode-opt" id="optReplace">
+            <div class="mode-opt-head">
+              <input type="radio" name="installMode" value="replace" />
+              <span>Replace File Explorer</span>
+            </div>
+            <div class="mode-opt-desc">
+              Set Navera as default Explorer (Win+E). Safe HKCU override, reversible anytime.
+            </div>
+          </label>
+        </div>
+      </div>
+
       <div class="checks" id="installChecks">
         <label><input type="checkbox" id="chkDesktop" checked /> Create Desktop shortcut</label>
         <label><input type="checkbox" id="chkStart" checked /> Add to Windows Start Menu</label>
+        <label><input type="checkbox" id="chkLaunch" checked /> Launch Navera after installation</label>
       </div>
 
       <div class="checks" id="uninstallChecks" style="display:none;">
         <label><input type="checkbox" id="chkRemoveSettings" /> Also remove saved themes &amp; Liquid Glass settings</label>
+        <div style="font-size:11px;color:#94a3b8;margin-top:4px;">Default Windows File Explorer will be automatically restored if replaced.</div>
       </div>
 
       <div class="progress-wrap">
@@ -90,6 +133,22 @@
     const invoke = window.__TAURI__?.core?.invoke;
     const listen = window.__TAURI__?.event?.listen;
     let mode = 'install';
+    let replaceFileExplorer = false;
+
+    const optStandalone = document.getElementById('optStandalone');
+    const optReplace = document.getElementById('optReplace');
+
+    function syncModeCards() {
+      optStandalone.classList.toggle('active', !replaceFileExplorer);
+      optReplace.classList.toggle('active', replaceFileExplorer);
+    }
+
+    document.querySelectorAll('input[name="installMode"]').forEach((radio) => {
+      radio.addEventListener('change', (e) => {
+        replaceFileExplorer = e.target.value === 'replace';
+        syncModeCards();
+      });
+    });
 
     async function init() {
       if (!invoke) return;
@@ -99,6 +158,7 @@
       document.getElementById('dirInput').value = ctx.defaultDir;
       if (mode === 'uninstall') {
         document.getElementById('modeTitle').textContent = 'Uninstall Navera';
+        document.getElementById('installModeSection').style.display = 'none';
         document.getElementById('installChecks').style.display = 'none';
         document.getElementById('uninstallChecks').style.display = 'flex';
         const btn = document.getElementById('actionBtn');
@@ -124,6 +184,8 @@
 
     document.getElementById('actionBtn').addEventListener('click', async () => {
       if (!invoke) return;
+      const actionBtn = document.getElementById('actionBtn');
+      actionBtn.disabled = true;
       const installDir = document.getElementById('dirInput').value;
       try {
         if (mode === 'uninstall') {
@@ -136,12 +198,14 @@
               installDir,
               createDesktopShortcut: document.getElementById('chkDesktop').checked,
               createStartMenuShortcut: document.getElementById('chkStart').checked,
-              launchAfterInstall: true
+              replaceFileExplorer,
+              launchAfterInstall: document.getElementById('chkLaunch').checked
             }
           });
         }
       } catch (err) {
         document.getElementById('statusText').textContent = 'Error: ' + err;
+        actionBtn.disabled = false;
       }
     });
 

@@ -4,49 +4,18 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const CURRENT_VERSION = '0.4.0';
+export const CURRENT_VERSION = '0.1.0';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
-  {
-    version: '0.4.0',
-    date: '2026-12-30',
-    highlights: [
-      'Phase 3 Reversible Windows Shell Context Menu: one-click HKCU toggle registers "Open in Navera" on folders, folder backgrounds, and drives (zero admin rights required).',
-      'Reversible Default Explorer (Win+E) Override: HKCU-only Folder handler with automatic backup & one-click restore to stock Windows Explorer.',
-      'CLI Folder Launch: launching Navera with a folder path opens directly into that location.',
-      'In-App Drag & Drop: drag files and folders onto target folders, Quick Access, Drives, or the Dual-Pane view (Move by default, hold Ctrl to Copy, full Ctrl+Z Undo support).',
-    ],
-  },
-  {
-    version: '0.3.0',
-    date: '2026-12-30',
-    highlights: [
-      'Phase 2 Real NTFS MFT / USN Journal Engine: direct Windows raw volume enumeration (FSCTL_QUERY_USN_JOURNAL + FSCTL_ENUM_USN_DATA) with automatic fast-walk fallback when non-elevated.',
-      'Global Alt+Space Floating Search Launcher: native Win32 RegisterHotKey listener opens a frameless Liquid Glass floating launcher from anywhere in Windows.',
-      'Upgraded Search & Calculator: multi-token matching, extension filters (ext:rs, *.pdf), power (^) & modulo (%) calculator, and keyboard navigation (Up/Down/Enter/Ctrl+Enter).',
-      'Background Startup Indexing & Live Stats: warm NTFS index on startup with NTFS MFT vs Walk badge and one-click Re-index.',
-    ],
-  },
-  {
-    version: '0.2.0',
-    date: '2026-12-30',
-    highlights: [
-      'Phase 1 Complete Native File Explorer: Quick Access special folders (Desktop, Downloads, Documents, Pictures, Music, Videos) in sidebar.',
-      'Full file operations with Cut/Copy/Paste, Move (with cross-drive fallback), inline Rename (F2), and 50-step Undo stack (Ctrl+Z).',
-      'Live OS directory watcher (notify) auto-refreshing open tabs on external file changes.',
-      'Right-click Context Menu with Open, Open in Terminal (Windows Terminal / cmd), Rename, Cut/Copy/Paste, Compress ZIP, Windows Properties, and Recycle Bin.',
-      'Sortable columns (Name, Type, Size, Modified), editable address bar, live image thumbnail preview in Inspector, and working frameless window controls.',
-    ],
-  },
   {
     version: '0.1.0',
     date: '2026-12-30',
     highlights: [
-      'Initial Phase 0 architecture: modular Rust workspace (navera-fs, navera-mft, navera-win32, navera-app).',
-      'Liquid Glass, Carbon Rust, and Arctic Light themes with live 5-slider surface customizer.',
-      'Tabbed File Explorer with List, Grid, and Dual-Pane views plus live code/metadata inspector.',
-      'Instant Ctrl+K NTFS search overlay with built-in zero-eval calculator.',
-      'Custom Rust self-extracting Installer, Uninstaller, and Pre-Update Changelog Auto-Updater.',
+      'Liquid Glass, Carbon Rust, and Arctic Light themes with live 5-slider surface customizer (Border Radius, Frost, Blur, Refraction, Bezel Depth) and instant Reset.',
+      'Complete Native File Explorer: Multi-tab List, Grid, and Dual-Pane views, Quick Access special folders, Cut/Copy/Paste, In-App Drag & Drop, Inline Rename (F2), 50-step Undo (Ctrl+Z), live OS directory watcher, Context Menu, Open in Terminal, Windows Properties, and live code/image Inspector.',
+      'Direct Windows NTFS MFT / USN Journal search engine (with automatic fast-walk fallback), global Alt+Space Liquid Glass floating launcher, ext: filtering, and built-in zero-eval calculator.',
+      'Reversible HKCU Windows Integration: installer asks whether to replace Windows File Explorer (Win+E) or install as a standalone app — reversible anytime in Settings or automatically on uninstall.',
+      'Optional modular floating Navera Bar top dock and custom Rust self-extracting Installer, Uninstaller, and Pre-Update Changelog Auto-Updater.',
     ],
   },
 ];
