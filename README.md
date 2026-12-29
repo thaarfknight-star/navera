@@ -63,11 +63,11 @@ npm run build
 cargo test -p navera-fs -p navera-mft -p navera-win32 -p navera-installer-core
 
 # Sync version across all manifests
-python3 scripts/sync_version.py 0.5.0
+python3 scripts/sync_version.py 0.1.0
 python3 scripts/check_versions.py
 ```
 
-Pushing a version tag (e.g. `git tag v0.5.0 && git push origin v0.5.0`) automatically triggers `.github/workflows/release.yml` on `windows-latest` to compile `navera-app`, `navera-setup`, and `navera-pack`, pack `Navera-Setup-<version>-x64.exe` + `SHA256SUMS.txt`, and publish a GitHub Release.
+Pushing a version tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) automatically triggers `.github/workflows/release.yml` on `windows-latest` to compile `navera-app`, `navera-setup`, and `navera-pack`, pack `Navera-Setup-<version>-x64.exe` + `SHA256SUMS.txt`, and publish a GitHub Release.
 
 ## License
 

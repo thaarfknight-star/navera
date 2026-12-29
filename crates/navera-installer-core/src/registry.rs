@@ -3,6 +3,19 @@ use std::path::Path;
 pub const UNINSTALL_REG_SUBKEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Navera";
 
+#[cfg(windows)]
+const CTX_DIR_KEY: &str = r"Software\Classes\Directory\shell\OpenInNavera";
+#[cfg(windows)]
+const CTX_BG_KEY: &str = r"Software\Classes\Directory\Background\shell\OpenInNavera";
+#[cfg(windows)]
+const CTX_DRIVE_KEY: &str = r"Software\Classes\Drive\shell\OpenInNavera";
+#[cfg(windows)]
+const DEFAULT_FOLDER_CMD_KEY: &str = r"Software\Classes\Folder\shell\open\command";
+#[cfg(windows)]
+const BACKUP_VALUE_NAME: &str = "NaveraPreviousCommand";
+#[cfg(windows)]
+const MARKER_VALUE_NAME: &str = "NaveraManaged";
+
 pub fn register_uninstall_entry(
     install_dir: &Path,
     version: &str,
@@ -39,6 +52,101 @@ pub fn register_uninstall_entry(
     {
         let _ = (install_dir, version, estimated_kb);
         Ok(())
+    }
+}
+
+pub fn register_explorer_integration(
+    app_exe: &Path,
+    replace_file_explorer: bool,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+        use winreg::RegKey;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let exe = app_exe.to_string_lossy().to_string();
+
+        // Always add reversible "Open in Navera" context menu on folders, backgrounds & drives
+        let targets = [
+            (CTX_DIR_KEY, format!(r#""{exe}" "%1""#)),
+            (CTX_BG_KEY, format!(r#""{exe}" "%V""#)),
+            (CTX_DRIVE_KEY, format!(r#""{exe}" "%1""#)),
+        ];
+        for (sub, cmd) in targets {
+            let (key, _) = hkcu
+                .create_subkey(sub)
+                .map_err(|e| format!("Failed to register context menu ({sub}): {e}"))?;
+            let _ = key.set_value("", &"Open in Navera");
+            let _ = key.set_value("Icon", &exe);
+            let (cmd_key, _) = key
+                .create_subkey("command")
+                .map_err(|e| format!("Failed to register command ({sub}): {e}"))?;
+            let _ = cmd_key.set_value("", &cmd);
+        }
+
+        if replace_file_explorer {
+            let (key, _) = hkcu
+                .create_subkey(DEFAULT_FOLDER_CMD_KEY)
+                .map_err(|e| format!("Failed to set default explorer override: {e}"))?;
+            if key.get_value::<u32, _>(MARKER_VALUE_NAME).unwrap_or(0) != 1 {
+                if let Ok(prev) = key.get_value::<String, _>("") {
+                    let _ = key.set_value(BACKUP_VALUE_NAME, &prev);
+                }
+            }
+            let cmd = format!(r#""{exe}" "%1""#);
+            key.set_value("", &cmd).map_err(|e| e.to_string())?;
+            key.set_value("DelegateExecute", &"")
+                .map_err(|e| e.to_string())?;
+            key.set_value(MARKER_VALUE_NAME, &1u32)
+                .map_err(|e| e.to_string())?;
+        } else if let Ok(key) =
+            hkcu.open_subkey_with_flags(DEFAULT_FOLDER_CMD_KEY, KEY_READ | KEY_WRITE)
+        {
+            if key.get_value::<u32, _>(MARKER_VALUE_NAME).unwrap_or(0) == 1 {
+                if let Ok(prev) = key.get_value::<String, _>(BACKUP_VALUE_NAME) {
+                    let _ = key.set_value("", &prev);
+                    let _ = key.delete_value(BACKUP_VALUE_NAME);
+                    let _ = key.delete_value(MARKER_VALUE_NAME);
+                    let _ = key.delete_value("DelegateExecute");
+                } else {
+                    drop(key);
+                    let _ = hkcu.delete_subkey_all(DEFAULT_FOLDER_CMD_KEY);
+                }
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app_exe, replace_file_explorer);
+        Ok(())
+    }
+}
+
+pub fn remove_explorer_integration() {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+        use winreg::RegKey;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        for sub in [CTX_DIR_KEY, CTX_BG_KEY, CTX_DRIVE_KEY] {
+            let _ = hkcu.delete_subkey_all(sub);
+        }
+        if let Ok(key) = hkcu.open_subkey_with_flags(DEFAULT_FOLDER_CMD_KEY, KEY_READ | KEY_WRITE) {
+            if key.get_value::<u32, _>(MARKER_VALUE_NAME).unwrap_or(0) == 1 {
+                if let Ok(prev) = key.get_value::<String, _>(BACKUP_VALUE_NAME) {
+                    let _ = key.set_value("", &prev);
+                    let _ = key.delete_value(BACKUP_VALUE_NAME);
+                    let _ = key.delete_value(MARKER_VALUE_NAME);
+                    let _ = key.delete_value("DelegateExecute");
+                } else {
+                    drop(key);
+                    let _ = hkcu.delete_subkey_all(DEFAULT_FOLDER_CMD_KEY);
+                }
+            }
+        }
     }
 }
 
