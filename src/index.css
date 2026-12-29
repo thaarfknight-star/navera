@@ -1,0 +1,98 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root, [data-theme="liquid"] {
+  --bg-desktop: radial-gradient(circle at 18% 22%, rgba(232, 106, 51, 0.42), transparent 42%),
+                radial-gradient(circle at 82% 28%, rgba(56, 189, 248, 0.38), transparent 45%),
+                linear-gradient(135deg, #0b1020 0%, #141c33 48%, #0d1324 100%);
+  --surface: rgba(255, 255, 255, 0.08);
+  --surface-hover: rgba(255, 255, 255, 0.14);
+  --surface-active: rgba(255, 255, 255, 0.18);
+  --border: rgba(255, 255, 255, 0.16);
+  --text-primary: #ffffff;
+  --text-secondary: #e2e8f0;
+  --text-muted: #cbd5e1;
+  --accent: #fb923c;
+  --accent-soft: rgba(251, 146, 60, 0.22);
+  --accent-2: #7dd3fc;
+  --code-bg: rgba(8, 12, 22, 0.42);
+}
+
+[data-theme="carbon"] {
+  --bg-desktop: linear-gradient(145deg, #07090d 0%, #0d1118 55%, #090b10 100%);
+  --surface: #151a24;
+  --surface-hover: #1c2230;
+  --surface-active: rgba(232, 106, 51, 0.14);
+  --border: rgba(148, 163, 184, 0.14);
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent: #e86a33;
+  --accent-soft: rgba(232, 106, 51, 0.16);
+  --accent-2: #60a5fa;
+  --code-bg: #0a0d13;
+}
+
+[data-theme="light"] {
+  --bg-desktop: linear-gradient(145deg, #e2e8f0 0%, #eef2f7 55%, #e5eaf2 100%);
+  --surface: #ffffff;
+  --surface-hover: #f1f5f9;
+  --surface-active: rgba(217, 83, 30, 0.1);
+  --border: rgba(15, 23, 42, 0.1);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #d9531e;
+  --accent-soft: rgba(217, 83, 30, 0.12);
+  --accent-2: #2563eb;
+  --code-bg: #f8fafc;
+}
+
+html, body, #root {
+  margin: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.win-shell, .glass-modal {
+  border-radius: var(--lg-radius, 28px);
+  background: var(--lg-frost-bg, rgba(255, 255, 255, 0));
+  box-shadow: var(--lg-shadow);
+  backdrop-filter: var(--lg-backdrop);
+  -webkit-backdrop-filter: var(--lg-webkit-backdrop);
+}
+
+.sidebar-panel {
+  background: var(--lg-panel-bg, transparent);
+  border-right: 1px solid var(--border);
+}
+
+.inspector-panel {
+  background: var(--lg-panel-bg, transparent);
+  border-left: 1px solid var(--border);
+}
+
+input[type="range"].nav-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  outline: none;
+}
+
+input[type="range"].nav-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 2px solid var(--accent);
+  cursor: pointer;
+}

@@ -1,0 +1,96 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SurfacePrefs {
+    pub radius: u32,
+    pub frost: u32,
+    pub blur: u32,
+    pub refraction: u32,
+    pub bezel: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NaveraConfig {
+    pub theme: String,
+    pub replace_explorer: bool,
+    pub ntfs_mft_index: bool,
+    pub quiet_minimized: bool,
+    pub liquid: SurfacePrefs,
+    pub carbon: SurfacePrefs,
+    pub light: SurfacePrefs,
+}
+
+impl Default for NaveraConfig {
+    fn default() -> Self {
+        Self {
+            theme: "liquid".into(),
+            replace_explorer: false,
+            ntfs_mft_index: true,
+            quiet_minimized: true,
+            liquid: SurfacePrefs { radius: 28, frost: 0, blur: 0, refraction: 14, bezel: 50 },
+            carbon: SurfacePrefs { radius: 18, frost: 86, blur: 20, refraction: 0, bezel: 25 },
+            light: SurfacePrefs { radius: 18, frost: 88, blur: 20, refraction: 0, bezel: 22 },
+        }
+    }
+}
+
+pub fn config_path() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            return PathBuf::from(appdata).join("Navera").join("config.json");
+        }
+    }
+    std::env::temp_dir().join("navera_config.json")
+}
+
+pub fn load_config() -> NaveraConfig {
+    let p = config_path();
+    fs::read_to_string(p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_config(cfg: &NaveraConfig) -> Result<(), String> {
+    let p = config_path();
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    fs::write(p, body).map_err(|e| e.to_string())
+}
+
+pub fn open_native(path: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let op: Vec<u16> = OsStr::new("open").encode_wide().chain(std::iter::once(0)).collect();
+        let file: Vec<u16> = OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect();
+        unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(op.as_ptr()),
+                PCWSTR(file.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
