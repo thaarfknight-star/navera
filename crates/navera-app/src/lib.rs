@@ -6,19 +6,42 @@ use navera_fs::{
     list_directory, list_drives, move_item, read_preview, rename_item, DirListing, DriveInfo,
     FilePreview, OperationHistory, SpecialFolder, UndoAction,
 };
-use navera_mft::{MftIndex, SearchResponse};
+use navera_mft::{IndexStats, MftIndex, SearchResponse};
 use navera_win32::{
-    load_config, open_in_terminal, open_native, save_config, show_properties, NaveraConfig,
+    load_config, open_in_terminal, open_native, save_config, show_properties,
+    start_global_alt_space_listener, NaveraConfig,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::Path;
-use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, State, Window};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
 
 struct AppState {
-    index: Mutex<MftIndex>,
+    index: Arc<Mutex<MftIndex>>,
     history: Mutex<OperationHistory>,
     watcher: Mutex<Option<RecommendedWatcher>>,
+}
+
+fn toggle_launcher_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("launcher") {
+        let visible = win.is_visible().unwrap_or(false);
+        if visible {
+            let _ = win.hide();
+        } else {
+            let _ = win.center();
+            let _ = win.show();
+            let _ = win.set_focus();
+            let _ = app.emit("navera-launcher-shown", ());
+        }
+    }
+}
+
+fn collect_drive_letters() -> Vec<char> {
+    list_drives()
+        .into_iter()
+        .filter_map(|d| d.letter.chars().next())
+        .filter(|c| c.is_ascii_alphabetic())
+        .collect()
 }
 
 #[tauri::command]
@@ -161,9 +184,52 @@ fn cmd_index_root(state: State<'_, AppState>, root: String) -> Result<usize, Str
 }
 
 #[tauri::command]
+fn cmd_index_all_drives(state: State<'_, AppState>) -> Result<IndexStats, String> {
+    let letters = collect_drive_letters();
+    let mut idx = state.index.lock().map_err(|e| e.to_string())?;
+    if letters.is_empty() {
+        idx.clear();
+        idx.index_directory(Path::new("/"), 20_000);
+        return Ok(idx.stats());
+    }
+    Ok(idx.index_all_drives(&letters, 150_000))
+}
+
+#[tauri::command]
+fn cmd_index_stats(state: State<'_, AppState>) -> Result<IndexStats, String> {
+    let idx = state.index.lock().map_err(|e| e.to_string())?;
+    Ok(idx.stats())
+}
+
+#[tauri::command]
 fn cmd_search(state: State<'_, AppState>, query: String) -> Result<SearchResponse, String> {
     let idx = state.index.lock().map_err(|e| e.to_string())?;
-    Ok(idx.query(&query, 24))
+    Ok(idx.query(&query, 32))
+}
+
+#[tauri::command]
+fn cmd_toggle_launcher(app: AppHandle) {
+    toggle_launcher_window(&app);
+}
+
+#[tauri::command]
+fn cmd_hide_launcher(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("launcher") {
+        let _ = win.hide();
+    }
+}
+
+#[tauri::command]
+fn cmd_open_in_explorer(app: AppHandle, path: String) {
+    if let Some(launcher) = app.get_webview_window("launcher") {
+        let _ = launcher.hide();
+    }
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+    }
+    let _ = app.emit("navera-navigate", path);
 }
 
 #[tauri::command]
@@ -201,11 +267,40 @@ fn cmd_win_close(window: Window) -> Result<(), String> {
 }
 
 pub fn run() {
+    let shared_index = Arc::new(Mutex::new(MftIndex::default()));
+    let startup_index = Arc::clone(&shared_index);
+
     tauri::Builder::default()
         .manage(AppState {
-            index: Mutex::new(MftIndex::default()),
+            index: shared_index,
             history: Mutex::new(OperationHistory::default()),
             watcher: Mutex::new(None),
+        })
+        .setup(move |app| {
+            // Register global Alt+Space hotkey to toggle the floating search launcher
+            let hotkey_handle = app.handle().clone();
+            start_global_alt_space_listener(move || {
+                toggle_launcher_window(&hotkey_handle);
+            });
+
+            // Warm up NTFS MFT / directory index on a background thread at startup
+            let bg_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let letters = collect_drive_letters();
+                let mut temp = MftIndex::default();
+                if letters.is_empty() {
+                    temp.index_directory(Path::new("/"), 15_000);
+                } else {
+                    temp.index_all_drives(&letters, 150_000);
+                }
+                let stats = temp.stats();
+                if let Ok(mut guard) = startup_index.lock() {
+                    *guard = temp;
+                }
+                let _ = bg_handle.emit("navera-index-ready", stats);
+            });
+
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             cmd_get_special_folders,
@@ -224,7 +319,12 @@ pub fn run() {
             cmd_show_properties,
             cmd_watch_dir,
             cmd_index_root,
+            cmd_index_all_drives,
+            cmd_index_stats,
             cmd_search,
+            cmd_toggle_launcher,
+            cmd_hide_launcher,
+            cmd_open_in_explorer,
             cmd_load_config,
             cmd_save_config,
             cmd_check_updates,

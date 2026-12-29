@@ -2,6 +2,7 @@ import type {
   DirListing,
   DriveInfo,
   FilePreview,
+  IndexStats,
   NaveraConfig,
   SearchResponse,
   SpecialFolder,
@@ -162,6 +163,55 @@ export async function onDirChanged(cb: (changedPath: string) => void): Promise<U
     });
   }
   return () => {};
+}
+
+export async function onNavigate(cb: (path: string) => void): Promise<UnlistenFn> {
+  if (window.__TAURI__?.event?.listen) {
+    return window.__TAURI__.event.listen<string>('navera-navigate', (ev) => {
+      cb(ev.payload);
+    });
+  }
+  return () => {};
+}
+
+export async function onIndexReady(cb: (stats: IndexStats) => void): Promise<UnlistenFn> {
+  if (window.__TAURI__?.event?.listen) {
+    return window.__TAURI__.event.listen<IndexStats>('navera-index-ready', (ev) => {
+      cb(ev.payload);
+    });
+  }
+  return () => {};
+}
+
+export async function onLauncherShown(cb: () => void): Promise<UnlistenFn> {
+  if (window.__TAURI__?.event?.listen) {
+    return window.__TAURI__.event.listen<unknown>('navera-launcher-shown', () => {
+      cb();
+    });
+  }
+  return () => {};
+}
+
+export async function indexAllDrives(): Promise<IndexStats> {
+  if (isTauri()) return tauriInvoke<IndexStats>('cmd_index_all_drives');
+  return { totalIndexed: 4, source: 'walk-fallback', volumes: ['C:', 'D:'], lastElapsedMs: 1.2 };
+}
+
+export async function getIndexStats(): Promise<IndexStats> {
+  if (isTauri()) return tauriInvoke<IndexStats>('cmd_index_stats');
+  return { totalIndexed: 4, source: 'walk-fallback', volumes: ['C:', 'D:'], lastElapsedMs: 1.2 };
+}
+
+export async function toggleLauncher(): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_toggle_launcher');
+}
+
+export async function hideLauncher(): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_hide_launcher');
+}
+
+export async function openInExplorer(path: string): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_open_in_explorer', { path });
 }
 
 export async function searchIndex(query: string): Promise<SearchResponse> {

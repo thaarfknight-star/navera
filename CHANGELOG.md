@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0] - 2026-12-30
+
+### What's New (Phase 2 — Real NTFS MFT / USN Journal & Global `Alt+Space` Launcher)
+- **Real NTFS MFT / USN Journal Indexing (`navera-mft`)**: Direct Windows `DeviceIoControl` (`FSCTL_QUERY_USN_JOURNAL` + `FSCTL_ENUM_USN_DATA`) volume enumeration reconstructing full paths in memory, with automatic filtered `WalkDir` fallback when running without elevation.
+- **Global `Alt+Space` Floating Search Window**: Native Win32 `RegisterHotKey` listener (`navera-win32`) toggles a dedicated frameless, transparent, always-on-top Liquid Glass launcher (`index.html#launcher`) from anywhere in Windows.
+- **Upgraded Search & Calculator**: Multi-token AND search, `ext:` / `*.ext` extension filtering, power (`^`) and modulo (`%`) calculator expressions, full keyboard navigation (`↑`/`↓`/`Enter`/`Ctrl+Enter` to reveal in Explorer), and live `NTFS MFT` / `Walk` index stats with one-click Re-index.
+- **Background Startup Indexing**: Automatically warms the NTFS index on a background thread at app launch.
+
 ## [0.2.0] - 2026-12-30
 
 ### What's New (Phase 1 — Complete Native File Explorer)

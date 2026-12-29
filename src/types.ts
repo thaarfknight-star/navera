@@ -71,6 +71,13 @@ export interface SearchMatch {
   sizeBytes: number;
 }
 
+export interface IndexStats {
+  totalIndexed: number;
+  source: 'ntfs-mft' | 'walk-fallback' | 'mixed' | 'empty' | string;
+  volumes: string[];
+  lastElapsedMs: number;
+}
+
 export interface SearchResponse {
   query: string;
   elapsedMs: number;
