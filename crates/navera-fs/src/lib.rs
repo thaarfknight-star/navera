@@ -159,7 +159,7 @@ pub fn list_drives() -> Vec<DriveInfo> {
         for i in 0..26u32 {
             if (mask & (1 << i)) != 0 {
                 let letter = (b'A' + i as u8) as char;
-                let root = format!("{letter}:\");
+                let root = format!("{letter}:\\");
                 let wide: Vec<u16> = OsStr::new(&root)
                     .encode_wide()
                     .chain(std::iter::once(0))
