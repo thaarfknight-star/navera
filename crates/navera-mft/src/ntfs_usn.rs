@@ -69,11 +69,12 @@ pub fn enumerate_ntfs_volume(drive_letter: char, max_entries: usize) -> Result<V
         HighUsn: journal.NextUsn,
     };
 
-    let mut nodes: HashMap<u64, MftNode> = HashMap::with_capacity(max_entries.min(65_536));
+    let cap = if max_entries == 0 { 65_536 } else { max_entries.min(65_536) };
+    let mut nodes: HashMap<u64, MftNode> = HashMap::with_capacity(cap);
     let mut buf = vec![0u8; 64 * 1024];
 
     loop {
-        if nodes.len() >= max_entries {
+        if max_entries > 0 && nodes.len() >= max_entries {
             break;
         }
         let mut out_bytes = 0u32;
@@ -126,7 +127,7 @@ pub fn enumerate_ntfs_volume(drive_letter: char, max_entries: usize) -> Result<V
                                 is_dir,
                             },
                         );
-                        if nodes.len() >= max_entries {
+                        if max_entries > 0 && nodes.len() >= max_entries {
                             break;
                         }
                     }
@@ -145,32 +146,42 @@ pub fn enumerate_ntfs_volume(drive_letter: char, max_entries: usize) -> Result<V
         let _ = CloseHandle(handle);
     }
 
-    let root_prefix = format!("{}:\\", drive_letter.to_ascii_uppercase());
-    let mut path_cache: HashMap<u64, String> = HashMap::with_capacity(nodes.len());
+    const NTFS_ROOT_FRN_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
+    const NTFS_ROOT_FRN: u64 = 5;
 
+    let root_prefix = format!("{}:\\", drive_letter.to_ascii_uppercase());
+    let mut path_cache: HashMap<u64, Option<String>> = HashMap::with_capacity(nodes.len());
+
+    /// Resolves an MFT parent reference to a full path. Returns `None` for orphaned nodes
+    /// whose parent chain does not reach the NTFS volume root (FRN 5) rather than
+    /// fabricating an incorrect `C:\<name>` root path.
     fn resolve_parent(
         id: u64,
         nodes: &HashMap<u64, MftNode>,
-        cache: &mut HashMap<u64, String>,
+        cache: &mut HashMap<u64, Option<String>>,
         root_prefix: &str,
         depth: u8,
-    ) -> String {
+    ) -> Option<String> {
+        if (id & NTFS_ROOT_FRN_MASK) == NTFS_ROOT_FRN {
+            return Some(root_prefix.to_string());
+        }
         if depth > 64 {
-            return root_prefix.to_string();
+            return None;
         }
         if let Some(cached) = cache.get(&id) {
             return cached.clone();
         }
         let resolved = match nodes.get(&id) {
             Some(node) if node.parent_ref != id => {
-                let p = resolve_parent(node.parent_ref, nodes, cache, root_prefix, depth + 1);
-                if p.ends_with('\\') {
+                let p = resolve_parent(node.parent_ref, nodes, cache, root_prefix, depth + 1)?;
+                Some(if p.ends_with('\\') {
                     format!("{p}{}", node.name)
                 } else {
                     format!("{p}\\{}", node.name)
-                }
+                })
             }
-            _ => root_prefix.to_string(),
+            Some(_) => Some(root_prefix.to_string()),
+            None => None,
         };
         cache.insert(id, resolved.clone());
         resolved
@@ -178,7 +189,9 @@ pub fn enumerate_ntfs_volume(drive_letter: char, max_entries: usize) -> Result<V
 
     let mut entries = Vec::with_capacity(nodes.len());
     for (&file_ref, node) in &nodes {
-        let parent = resolve_parent(node.parent_ref, &nodes, &mut path_cache, &root_prefix, 0);
+        let Some(parent) = resolve_parent(node.parent_ref, &nodes, &mut path_cache, &root_prefix, 0) else {
+            continue;
+        };
         let full_path = if parent.ends_with('\\') {
             format!("{parent}{}", node.name)
         } else {

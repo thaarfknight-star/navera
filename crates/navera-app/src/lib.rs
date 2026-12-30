@@ -11,13 +11,16 @@ use navera_win32::{
     enable_shell_replacement, get_integration_status, get_shell_status, load_config,
     open_in_terminal, open_native, parse_initial_dir_arg, restore_windows_shell, save_config,
     set_context_menu_enabled, set_default_explorer_enabled, show_properties,
-    start_global_alt_space_listener, trim_working_set, NaveraConfig, ShellReplacementStatus,
+    start_global_hotkey_listener, trim_working_set, NaveraConfig, ShellReplacementStatus,
     WindowsIntegrationStatus,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
 
 struct AppState {
@@ -25,6 +28,33 @@ struct AppState {
     history: Mutex<OperationHistory>,
     watcher: Mutex<Option<RecommendedWatcher>>,
     initial_path: Option<String>,
+    quitting: Arc<AtomicBool>,
+    hotkey_status: Arc<Mutex<String>>,
+}
+
+/// Ensures the main Explorer window exists, is unminimized, visible, and focused.
+/// Recreates `main` if it was previously closed so Bar, Launcher, and Tray always work.
+fn ensure_main_window(app: &AppHandle) {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+        return;
+    }
+    if let Ok(win) = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Navera")
+        .inner_size(1240.0, 780.0)
+        .min_inner_size(820.0, 540.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .drag_and_drop(false)
+        .center()
+        .build()
+    {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 /// Lazy-creates the Alt+Space Quick Launcher on demand and destroys it when dismissed
@@ -293,8 +323,12 @@ fn cmd_show_properties(path: String) -> Result<(), String> {
 fn cmd_watch_dir(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<(), String> {
     let watch_path = path.clone();
     let emit_handle = app.clone();
+    let idx_ref = Arc::clone(&state.index);
     let mut new_watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if res.is_ok() {
+            if let Ok(mut idx) = idx_ref.lock() {
+                idx.refresh_directory_entries(Path::new(&watch_path));
+            }
             let _ = emit_handle.emit("navera-dir-changed", &watch_path);
         }
     })
@@ -330,10 +364,10 @@ async fn cmd_index_all_drives(state: State<'_, AppState>) -> Result<IndexStats, 
         let letters = collect_drive_letters();
         let mut temp = MftIndex::default();
         if letters.is_empty() {
-            temp.index_directory(Path::new("/"), 20_000);
+            temp.index_directory(Path::new("/"), 0);
             temp.shrink_to_fit();
         } else {
-            temp.index_all_drives(&letters, 60_000);
+            temp.index_all_drives(&letters, 0);
         }
         let stats = temp.stats();
         let mut idx = index.lock().map_err(|e| e.to_string())?;
@@ -363,56 +397,54 @@ async fn cmd_search(state: State<'_, AppState>, query: String) -> Result<SearchR
 }
 
 #[tauri::command]
-fn cmd_toggle_launcher(app: AppHandle) {
+async fn cmd_toggle_launcher(app: AppHandle) {
     toggle_launcher_window(&app);
 }
 
 #[tauri::command]
-fn cmd_hide_launcher(app: AppHandle) {
+async fn cmd_hide_launcher(app: AppHandle) {
     if let Some(win) = app.get_webview_window("launcher") {
         let _ = win.close();
-        let _ = trim_working_set();
     }
 }
 
 #[tauri::command]
-fn cmd_toggle_bar(app: AppHandle) -> bool {
+async fn cmd_toggle_bar(app: AppHandle) -> bool {
     if let Some(win) = app.get_webview_window("bar") {
         let _ = win.close();
-        let _ = trim_working_set();
         return false;
     }
     open_bar_window(&app)
 }
 
 #[tauri::command]
-fn cmd_hide_bar(app: AppHandle) {
+async fn cmd_hide_bar(app: AppHandle) {
     if let Some(win) = app.get_webview_window("bar") {
         let _ = win.close();
-        let _ = trim_working_set();
     }
 }
 
 #[tauri::command]
-fn cmd_focus_main(app: AppHandle) {
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.unminimize();
-        let _ = main_win.show();
-        let _ = main_win.set_focus();
-    }
+async fn cmd_focus_main(app: AppHandle) {
+    ensure_main_window(&app);
 }
 
 #[tauri::command]
-fn cmd_open_in_explorer(app: AppHandle, path: String) {
+async fn cmd_open_in_explorer(app: AppHandle, path: String) {
     if let Some(launcher) = app.get_webview_window("launcher") {
         let _ = launcher.close();
     }
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.unminimize();
-        let _ = main_win.show();
-        let _ = main_win.set_focus();
-    }
+    ensure_main_window(&app);
     let _ = app.emit("navera-navigate", path);
+}
+
+#[tauri::command]
+fn cmd_get_hotkey_status(state: State<'_, AppState>) -> String {
+    state
+        .hotkey_status
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| "Alt+Space".into())
 }
 
 #[tauri::command]
@@ -476,6 +508,12 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let shell_mode = args.iter().any(|a| a == "--shell");
     let initial_path = parse_initial_dir_arg(args);
+    let quitting = Arc::new(AtomicBool::new(false));
+    let quitting_for_events = Arc::clone(&quitting);
+    let quitting_for_tray = Arc::clone(&quitting);
+    let hotkey_status = Arc::new(Mutex::new("Pending...".to_string()));
+    let hotkey_status_cb = Arc::clone(&hotkey_status);
+    let cfg_hotkey = load_config().hotkey;
 
     tauri::Builder::default()
         .manage(AppState {
@@ -483,21 +521,86 @@ pub fn run() {
             history: Mutex::new(OperationHistory::default()),
             watcher: Mutex::new(None),
             initial_path,
+            quitting,
+            hotkey_status,
         })
-        .on_window_event(|_window, event| {
-            if let WindowEvent::Focused(false) = event {
-                let _ = trim_working_set();
+        .on_window_event(move |window, event| match event {
+            WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                if !quitting_for_events.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
             }
+            WindowEvent::Focused(false) if window.label() == "launcher" => {
+                let _ = window.close();
+            }
+            _ => {}
         })
         .setup(move |app| {
+            // Native System Tray so global hotkey & Bar remain alive when main window is closed
+            let item_open = MenuItem::with_id(app, "open", "Open Navera", true, None::<&str>)?;
+            let item_search = MenuItem::with_id(app, "search", "Quick Search", true, None::<&str>)?;
+            let item_bar = MenuItem::with_id(app, "bar", "Toggle Navera Bar", true, None::<&str>)?;
+            let item_quit = MenuItem::with_id(app, "quit", "Quit Navera", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&item_open, &item_search, &item_bar, &item_quit])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("navera-tray")
+                .tooltip("Navera File Explorer")
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "open" => ensure_main_window(app),
+                    "search" => toggle_launcher_window(app),
+                    "bar" => {
+                        if let Some(w) = app.get_webview_window("bar") {
+                            let _ = w.close();
+                        } else {
+                            let _ = open_bar_window(app);
+                        }
+                    }
+                    "quit" => {
+                        quitting_for_tray.store(true, Ordering::SeqCst);
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        ensure_main_window(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _ = tray_builder.build(app);
+
             if shell_mode {
                 let _ = open_bar_window(app.handle());
             }
 
             let hotkey_handle = app.handle().clone();
-            start_global_alt_space_listener(move || {
-                toggle_launcher_window(&hotkey_handle);
-            });
+            let status_emit = app.handle().clone();
+            start_global_hotkey_listener(
+                &cfg_hotkey,
+                move || {
+                    toggle_launcher_window(&hotkey_handle);
+                },
+                move |res| {
+                    let msg = match res {
+                        Ok(bound) => bound,
+                        Err(err) => format!("Hotkey unavailable: {err}"),
+                    };
+                    if let Ok(mut guard) = hotkey_status_cb.lock() {
+                        *guard = msg.clone();
+                    }
+                    let _ = status_emit.emit("navera-hotkey-status", msg);
+                },
+            );
 
             // Defer compact MFT indexing by 3s so window startup is instant & low-RAM
             let bg_handle = app.handle().clone();
@@ -506,10 +609,10 @@ pub fn run() {
                 let letters = collect_drive_letters();
                 let mut temp = MftIndex::default();
                 if letters.is_empty() {
-                    temp.index_directory(Path::new("/"), 15_000);
+                    temp.index_directory(Path::new("/"), 0);
                     temp.shrink_to_fit();
                 } else {
-                    temp.index_all_drives(&letters, 40_000);
+                    temp.index_all_drives(&letters, 0);
                 }
                 let stats = temp.stats();
                 if let Ok(mut guard) = startup_index.lock() {
@@ -555,6 +658,7 @@ pub fn run() {
             cmd_hide_bar,
             cmd_focus_main,
             cmd_open_in_explorer,
+            cmd_get_hotkey_status,
             cmd_load_config,
             cmd_save_config,
             cmd_check_updates,

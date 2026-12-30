@@ -26,11 +26,17 @@ pub struct SurfacePrefs {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+fn default_hotkey() -> String {
+    "Alt+Space".into()
+}
+
 pub struct NaveraConfig {
     pub theme: String,
     pub replace_explorer: bool,
     pub ntfs_mft_index: bool,
     pub quiet_minimized: bool,
+    #[serde(default = "default_hotkey")]
+    pub hotkey: String,
     pub liquid: SurfacePrefs,
     pub carbon: SurfacePrefs,
     pub light: SurfacePrefs,
@@ -43,6 +49,7 @@ impl Default for NaveraConfig {
             replace_explorer: false,
             ntfs_mft_index: true,
             quiet_minimized: true,
+            hotkey: default_hotkey(),
             liquid: SurfacePrefs { radius: 28, frost: 0, blur: 0, refraction: 14, bezel: 50 },
             carbon: SurfacePrefs { radius: 18, frost: 86, blur: 20, refraction: 0, bezel: 25 },
             light: SurfacePrefs { radius: 18, frost: 88, blur: 20, refraction: 0, bezel: 22 },
@@ -176,27 +183,64 @@ pub fn show_properties(path: &str) -> Result<(), String> {
     }
 }
 
-/// Spawns a lightweight Win32 message-loop thread listening for global `Alt+Space`
-/// and invokes `on_trigger` whenever the shortcut is pressed anywhere in Windows.
-pub fn start_global_alt_space_listener<F>(on_trigger: F)
+/// Spawns a lightweight Win32 message-loop thread listening for the configured global
+/// launcher hotkey (falling back to `Ctrl+Shift+Space` if `Alt+Space` is already taken),
+/// reporting the active hotkey or registration error via `on_status`.
+pub fn start_global_hotkey_listener<F, S>(preferred: &str, on_trigger: F, on_status: S)
 where
     F: Fn() + Send + 'static,
+    S: Fn(Result<String, String>) + Send + 'static,
 {
     #[cfg(windows)]
     {
         use windows::Win32::UI::Input::KeyboardAndMouse::{
-            RegisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_SPACE,
+            RegisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+            VK_SPACE,
         };
         use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
 
+        fn parse_mods(spec: &str) -> (HOT_KEY_MODIFIERS, u32) {
+            let lower = spec.to_ascii_lowercase();
+            let mut mods = MOD_NOREPEAT;
+            if lower.contains("ctrl") || lower.contains("control") {
+                mods |= MOD_CONTROL;
+            }
+            if lower.contains("shift") {
+                mods |= MOD_SHIFT;
+            }
+            if lower.contains("alt") || mods == MOD_NOREPEAT {
+                mods |= MOD_ALT;
+            }
+            (mods, VK_SPACE.0 as u32)
+        }
+
+        let pref = preferred.to_string();
         std::thread::spawn(move || {
             const HOTKEY_ID: i32 = 0x4E56; // 'NV'
-            let registered = unsafe {
-                RegisterHotKey(None, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32)
-            };
-            if registered.is_err() {
-                return;
+            let candidates = [
+                (pref.as_str(), parse_mods(&pref)),
+                ("Ctrl+Shift+Space", (MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_SPACE.0 as u32)),
+                ("Ctrl+Alt+Space", (MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32)),
+            ];
+
+            let mut active: Option<String> = None;
+            for (label, (mods, vk)) in candidates {
+                if unsafe { RegisterHotKey(None, HOTKEY_ID, mods, vk) }.is_ok() {
+                    active = Some(label.to_string());
+                    break;
+                }
             }
+
+            match active {
+                Some(bound) => on_status(Ok(bound)),
+                None => {
+                    on_status(Err(format!(
+                        "Could not register global hotkey '{pref}' or fallbacks (Ctrl+Shift+Space / Ctrl+Alt+Space)."
+                    )));
+                    return;
+                }
+            }
+
             let mut msg = MSG::default();
             loop {
                 let status = unsafe { GetMessageW(&mut msg, None, 0, 0) };
@@ -212,5 +256,13 @@ where
     #[cfg(not(windows))]
     {
         let _ = on_trigger;
+        on_status(Ok(preferred.to_string()));
     }
+}
+
+pub fn start_global_alt_space_listener<F>(on_trigger: F)
+where
+    F: Fn() + Send + 'static,
+{
+    start_global_hotkey_listener("Alt+Space", on_trigger, |_| {});
 }

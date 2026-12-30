@@ -200,6 +200,8 @@ export default function App() {
 
   const toastTimer = useRef<number | null>(null);
   const refreshTimer = useRef<number | null>(null);
+  const listReqIdRef = useRef(0);
+  const searchReqIdRef = useRef(0);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -215,13 +217,16 @@ export default function App() {
   const refreshActiveDir = useCallback(async (targetPath?: string) => {
     const p = targetPath ?? activeTab?.path;
     if (!p) return;
+    const reqId = ++listReqIdRef.current;
     try {
       const res = await listDir(p);
+      if (reqId !== listReqIdRef.current) return;
       setListing(res);
       setSelected((prev) =>
         prev ? res.items.find((i) => i.path === prev.path) ?? res.items[0] ?? null : res.items[0] ?? null
       );
     } catch (err) {
+      if (reqId !== listReqIdRef.current) return;
       notify(String(err));
     }
   }, [activeTab?.path, notify]);
@@ -343,17 +348,27 @@ export default function App() {
     return () => window.removeEventListener('click', close);
   }, [contextMenu]);
 
-  const navigateTo = useCallback((path: string) => {
+  const navigateTo = useCallback(async (path: string) => {
     const trimmed = path.trim();
     if (!trimmed) return;
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.id === activeTab.id
-          ? { ...t, path: trimmed, history: [...t.history.slice(0, t.histIdx + 1), trimmed], histIdx: t.histIdx + 1 }
-          : t
-      )
-    );
-  }, [activeTab?.id]);
+    const reqId = ++listReqIdRef.current;
+    try {
+      const res = await listDir(trimmed);
+      if (reqId !== listReqIdRef.current) return;
+      setListing(res);
+      setSelected(res.items[0] ?? null);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTab.id
+            ? { ...t, path: res.path || trimmed, history: [...t.history.slice(0, t.histIdx + 1), res.path || trimmed], histIdx: t.histIdx + 1 }
+            : t
+        )
+      );
+    } catch (err) {
+      if (reqId !== listReqIdRef.current) return;
+      notify(String(err));
+    }
+  }, [activeTab?.id, notify]);
 
   useEffect(() => {
     let unNav: (() => void) | null = null;
@@ -500,7 +515,15 @@ export default function App() {
 
   useEffect(() => {
     if (!showSearch) return;
-    searchIndex(searchQuery).then(setSearchResp).catch(() => {});
+    const reqId = ++searchReqIdRef.current;
+    const timer = window.setTimeout(() => {
+      searchIndex(searchQuery)
+        .then((res) => {
+          if (reqId === searchReqIdRef.current) setSearchResp(res);
+        })
+        .catch(() => {});
+    }, 120);
+    return () => window.clearTimeout(timer);
   }, [showSearch, searchQuery]);
 
   const updateSurface = (key: keyof SurfacePrefs, val: number) => {
@@ -1080,7 +1103,7 @@ export default function App() {
                   {preview?.previewKind === 'image' && preview.mime ? (
                     <div className="flex-1 rounded-xl overflow-hidden flex items-center justify-center p-2" style={{ background: 'var(--code-bg)', border: '1px solid var(--border)' }}>
                       <img
-                        src={`data:${preview.mime};base64,${preview.content}`}
+                        src={preview.content.startsWith('data:') ? preview.content : `data:${preview.mime};base64,${preview.content}`}
                         alt={selected.name}
                         className="max-w-full max-h-full object-contain rounded-lg"
                       />
@@ -1438,7 +1461,7 @@ export default function App() {
             <div className="flex items-center justify-between px-4 py-2 text-[10.5px]" style={{ borderTop: '1px solid var(--border)', color: 'var(--text-muted)' }}>
               <div className="flex items-center gap-2">
                 <span className="px-1.5 py-0.5 rounded font-mono uppercase text-[9.5px]" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
-                  {indexStats?.source === 'ntfs-mft' ? 'NTFS MFT' : indexStats?.source ?? 'INDEX'}
+                  {indexStats?.source === 'ntfs-mft' ? 'NTFS MFT' : indexStats?.source === 'walk-fallback' ? 'FOLDER SCAN' : indexStats?.source ?? 'INDEX'}
                 </span>
                 <span className="font-mono">{(indexStats?.totalIndexed ?? searchResp?.totalIndexed ?? 0).toLocaleString()} items</span>
                 <button

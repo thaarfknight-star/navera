@@ -16,6 +16,7 @@ export interface NaveraConfig {
   replaceExplorer: boolean;
   ntfsMftIndex: boolean;
   quietMinimized: boolean;
+  hotkey?: string;
   liquid: SurfacePrefs;
   carbon: SurfacePrefs;
   light: SurfacePrefs;
@@ -74,6 +75,8 @@ export interface SearchMatch {
 export interface IndexStats {
   totalIndexed: number;
   source: 'ntfs-mft' | 'walk-fallback' | 'mixed' | 'empty' | string;
+  isComplete?: boolean;
+  statusNote?: string;
   volumes: string[];
   lastElapsedMs: number;
 }

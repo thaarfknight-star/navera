@@ -196,12 +196,12 @@ export async function onLauncherShown(cb: () => void): Promise<UnlistenFn> {
 
 export async function indexAllDrives(): Promise<IndexStats> {
   if (isTauri()) return tauriInvoke<IndexStats>('cmd_index_all_drives');
-  return { totalIndexed: 4, source: 'walk-fallback', volumes: ['C:', 'D:'], lastElapsedMs: 1.2 };
+  return { totalIndexed: 4, source: 'walk-fallback', isComplete: true, statusNote: 'Demo index', volumes: ['C:', 'D:'], lastElapsedMs: 1.2 };
 }
 
 export async function getIndexStats(): Promise<IndexStats> {
   if (isTauri()) return tauriInvoke<IndexStats>('cmd_index_stats');
-  return { totalIndexed: 4, source: 'walk-fallback', volumes: ['C:', 'D:'], lastElapsedMs: 1.2 };
+  return { totalIndexed: 4, source: 'walk-fallback', isComplete: true, statusNote: 'Demo index', volumes: ['C:', 'D:'], lastElapsedMs: 1.2 };
 }
 
 export async function toggleLauncher(): Promise<void> {
@@ -356,4 +356,9 @@ export async function downloadAndRunUpdate(
     });
   }
   window.open(url, '_blank');
+}
+
+export async function getHotkeyStatus(): Promise<string> {
+  if (isTauri()) return tauriInvoke<string>('cmd_get_hotkey_status');
+  return 'Alt+Space';
 }

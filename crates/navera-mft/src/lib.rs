@@ -17,10 +17,10 @@ pub struct IndexedEntry {
     pub size_bytes: u64,
 }
 
-/// Compact low-RAM internal entry: parent directory path is interned once in `MftIndex::dirs`
-/// instead of duplicating full paths & lowercased strings for every file (~5x–8x less RAM).
+/// Compact internal entry with precomputed lowercase name for allocation-free search queries.
 struct CompactEntry {
     name: Box<str>,
+    name_lower: Box<str>,
     parent_id: u32,
     is_dir: bool,
     size_bytes: u64,
@@ -31,6 +31,8 @@ struct CompactEntry {
 pub struct IndexStats {
     pub total_indexed: usize,
     pub source: String, // "ntfs-mft" | "walk-fallback" | "mixed" | "empty"
+    pub is_complete: bool,
+    pub status_note: String,
     pub volumes: Vec<String>,
     pub last_elapsed_ms: f64,
 }
@@ -47,10 +49,13 @@ pub struct SearchResponse {
 
 pub struct MftIndex {
     dirs: Vec<Box<str>>,
+    dirs_lower: Vec<Box<str>>,
     dir_lookup: HashMap<Box<str>, u32>,
     entries: Vec<CompactEntry>,
     excludes: Vec<&'static str>,
     source: String,
+    is_complete: bool,
+    status_note: String,
     volumes: Vec<String>,
     last_elapsed_ms: f64,
 }
@@ -59,6 +64,7 @@ impl Default for MftIndex {
     fn default() -> Self {
         Self {
             dirs: Vec::new(),
+            dirs_lower: Vec::new(),
             dir_lookup: HashMap::new(),
             entries: Vec::new(),
             excludes: vec![
@@ -70,6 +76,8 @@ impl Default for MftIndex {
                 "WinSxS",
             ],
             source: "empty".into(),
+            is_complete: false,
+            status_note: "Index not built yet.".into(),
             volumes: Vec::new(),
             last_elapsed_ms: 0.0,
         }
@@ -83,19 +91,48 @@ impl MftIndex {
         }
         let id = self.dirs.len() as u32;
         let boxed: Box<str> = parent.into();
+        let boxed_lower: Box<str> = parent.to_lowercase().into();
         self.dirs.push(boxed.clone());
+        self.dirs_lower.push(boxed_lower);
         self.dir_lookup.insert(boxed, id);
         id
     }
 
     fn push_entry(&mut self, name: String, parent: &str, is_dir: bool, size_bytes: u64) {
         let parent_id = self.intern_dir(parent);
+        let name_lower: Box<str> = name.to_lowercase().into();
         self.entries.push(CompactEntry {
             name: name.into_boxed_str(),
+            name_lower,
             parent_id,
             is_dir,
             size_bytes,
         });
+    }
+
+    /// Incrementally refreshes a single directory's direct children in the index (used by live OS watcher).
+    pub fn refresh_directory_entries(&mut self, dir: &Path) {
+        let dir_str = dir.to_string_lossy().to_string();
+        let dir_lower = dir_str.to_lowercase();
+        if let Some(pid) = self.dirs_lower.iter().position(|d| d.as_ref() == dir_lower) {
+            let pid_u32 = pid as u32;
+            self.entries.retain(|e| e.parent_id != pid_u32);
+        }
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.is_empty() || self.excludes.iter().any(|ex| ex.eq_ignore_ascii_case(&name)) {
+                    continue;
+                }
+                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                let size_bytes = if is_dir {
+                    0
+                } else {
+                    entry.metadata().map(|m| m.len()).unwrap_or(0)
+                };
+                self.push_entry(name, &dir_str, is_dir, size_bytes);
+            }
+        }
     }
 
     fn materialize(&self, e: &CompactEntry) -> IndexedEntry {
@@ -112,7 +149,7 @@ impl MftIndex {
             format!("{parent}\\{}", e.name)
         };
         IndexedEntry {
-            name_lower: e.name.to_lowercase(),
+            name_lower: e.name_lower.to_string(),
             name: e.name.to_string(),
             path,
             parent: parent.to_string(),
@@ -133,6 +170,8 @@ impl MftIndex {
         IndexStats {
             total_indexed: self.entries.len(),
             source: self.source.clone(),
+            is_complete: self.is_complete,
+            status_note: self.status_note.clone(),
             volumes: self.volumes.clone(),
             last_elapsed_ms: self.last_elapsed_ms,
         }
@@ -143,16 +182,21 @@ impl MftIndex {
         self.entries.shrink_to_fit();
         self.dirs.clear();
         self.dirs.shrink_to_fit();
+        self.dirs_lower.clear();
+        self.dirs_lower.shrink_to_fit();
         self.dir_lookup.clear();
         self.dir_lookup.shrink_to_fit();
         self.volumes.clear();
         self.source = "empty".into();
+        self.is_complete = false;
+        self.status_note = "Index not built yet.".into();
         self.last_elapsed_ms = 0.0;
     }
 
     pub fn shrink_to_fit(&mut self) {
         self.entries.shrink_to_fit();
         self.dirs.shrink_to_fit();
+        self.dirs_lower.shrink_to_fit();
         self.dir_lookup.clear();
         self.dir_lookup.shrink_to_fit();
     }
@@ -206,6 +250,13 @@ impl MftIndex {
             (0, _) => "walk-fallback".into(),
             _ => "mixed".into(),
         };
+        self.is_complete = max_per_drive == 0;
+        self.status_note = match self.source.as_str() {
+            "ntfs-mft" => "Direct NTFS MFT index (complete).".into(),
+            "mixed" => "Mixed NTFS MFT + standard folder scan.".into(),
+            "walk-fallback" => "Standard folder scan (non-elevated; excludes system/build dirs).".into(),
+            _ => "No drives indexed.".into(),
+        };
         self.last_elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         self.stats()
     }
@@ -215,15 +266,17 @@ impl MftIndex {
         let mut added = 0usize;
         let excludes = self.excludes.clone();
         let walker = WalkDir::new(root)
-            .max_depth(5)
+            .follow_links(false)
             .into_iter()
             .filter_entry(move |e| {
                 let name = e.file_name().to_string_lossy();
                 !excludes.iter().any(|ex| ex.eq_ignore_ascii_case(&name))
             });
 
+        let mut hit_cap = false;
         for entry in walker.flatten() {
-            if added >= max_entries {
+            if max_entries > 0 && added >= max_entries {
+                hit_cap = true;
                 break;
             }
             let p = entry.path();
@@ -246,6 +299,12 @@ impl MftIndex {
         }
         if self.source == "empty" && added > 0 {
             self.source = "walk-fallback".into();
+            self.is_complete = !hit_cap;
+            self.status_note = if hit_cap {
+                format!("Partial folder scan (capped at {max_entries} entries).")
+            } else {
+                "Standard folder scan (non-elevated).".into()
+            };
         }
         self.last_elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         added
@@ -288,9 +347,9 @@ impl MftIndex {
             .iter()
             .enumerate()
             .filter_map(|(idx, e)| {
-                let name_lower = e.name.to_lowercase();
+                let name_lower = e.name_lower.as_ref();
                 if let Some(ref ext) = ext_filter {
-                    if e.is_dir || !name_lower.ends_with(ext) {
+                    if e.is_dir || !name_lower.ends_with(ext.as_str()) {
                         return None;
                     }
                 }
@@ -303,17 +362,17 @@ impl MftIndex {
                 if name_lower.starts_with(&joined) {
                     return Some((1, idx));
                 }
-                if tokens.iter().all(|t| name_lower.contains(t)) {
+                if tokens.iter().all(|t| name_lower.contains(t.as_str())) {
                     return Some((2, idx));
                 }
                 let parent_lower = self
-                    .dirs
+                    .dirs_lower
                     .get(e.parent_id as usize)
-                    .map(|s| s.to_lowercase())
-                    .unwrap_or_default();
+                    .map(|s| s.as_ref())
+                    .unwrap_or("");
                 if tokens
                     .iter()
-                    .all(|t| name_lower.contains(t) || parent_lower.contains(t))
+                    .all(|t| name_lower.contains(t.as_str()) || parent_lower.contains(t.as_str()))
                 {
                     return Some((3, idx));
                 }
@@ -321,13 +380,18 @@ impl MftIndex {
             })
             .collect();
 
-        scored.sort_by(|a, b| {
+        let cmp = |a: &(u8, usize), b: &(u8, usize)| {
             let ea = &self.entries[a.1];
             let eb = &self.entries[b.1];
             a.0.cmp(&b.0)
                 .then_with(|| eb.is_dir.cmp(&ea.is_dir))
                 .then_with(|| ea.name.len().cmp(&eb.name.len()))
-        });
+        };
+        if limit > 0 && scored.len() > limit {
+            scored.select_nth_unstable_by(limit, cmp);
+            scored.truncate(limit);
+        }
+        scored.sort_by(cmp);
         let matches = scored
             .into_iter()
             .take(limit)

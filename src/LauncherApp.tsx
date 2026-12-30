@@ -104,13 +104,20 @@ export default function LauncherApp() {
     };
   }, []);
 
+  const searchReqIdRef = useRef(0);
   useEffect(() => {
-    searchIndex(query)
-      .then((r) => {
-        setResp(r);
-        setActiveIdx(0);
-      })
-      .catch(() => {});
+    const reqId = ++searchReqIdRef.current;
+    const timer = window.setTimeout(() => {
+      searchIndex(query)
+        .then((r) => {
+          if (reqId === searchReqIdRef.current) {
+            setResp(r);
+            setActiveIdx(0);
+          }
+        })
+        .catch(() => {});
+    }, 100);
+    return () => window.clearTimeout(timer);
   }, [query]);
 
   const matches: SearchMatch[] = resp?.matches ?? [];
@@ -229,7 +236,7 @@ export default function LauncherApp() {
               className="px-1.5 py-0.5 rounded font-mono uppercase text-[9.5px]"
               style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
             >
-              {stats?.source === 'ntfs-mft' ? 'NTFS MFT' : stats?.source ?? 'INDEX'}
+              {stats?.source === 'ntfs-mft' ? 'NTFS MFT' : stats?.source === 'walk-fallback' ? 'FOLDER SCAN' : stats?.source ?? 'INDEX'}
             </span>
             <span className="font-mono">{(stats?.totalIndexed ?? resp?.totalIndexed ?? 0).toLocaleString()} items</span>
             <button

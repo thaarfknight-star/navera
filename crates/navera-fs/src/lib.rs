@@ -190,19 +190,74 @@ impl OperationHistory {
     }
 }
 
+#[cfg(windows)]
+fn resolve_known_folder(folder_id: &windows::core::GUID) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+
+    unsafe {
+        let pwstr = SHGetKnownFolderPath(folder_id, KF_FLAG_DEFAULT, None).ok()?;
+        let path_str = pwstr.to_string().ok();
+        CoTaskMemFree(Some(pwstr.as_ptr() as *const _));
+        path_str.filter(|s| !s.is_empty()).map(PathBuf::from)
+    }
+}
+
 pub fn get_special_folders() -> Vec<SpecialFolder> {
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .ok()
         .map(PathBuf::from);
     let mut out = Vec::new();
+
+    if let Some(ref h) = home {
+        if h.exists() {
+            out.push(SpecialFolder {
+                id: "home".into(),
+                label: "Home".into(),
+                path: h.to_string_lossy().to_string(),
+            });
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{
+            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
+            FOLDERID_Pictures, FOLDERID_Videos,
+        };
+        let known = [
+            ("desktop", "Desktop", &FOLDERID_Desktop, "Desktop"),
+            ("downloads", "Downloads", &FOLDERID_Downloads, "Downloads"),
+            ("documents", "Documents", &FOLDERID_Documents, "Documents"),
+            ("pictures", "Pictures", &FOLDERID_Pictures, "Pictures"),
+            ("music", "Music", &FOLDERID_Music, "Music"),
+            ("videos", "Videos", &FOLDERID_Videos, "Videos"),
+        ];
+        for (id, label, guid, fallback_sub) in known {
+            let resolved = resolve_known_folder(guid)
+                .or_else(|| home.as_ref().map(|h| h.join(fallback_sub)));
+            if let Some(path) = resolved {
+                if path.exists() {
+                    out.push(SpecialFolder {
+                        id: id.into(),
+                        label: label.into(),
+                        path: path.to_string_lossy().to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
     if let Some(h) = home {
         let candidates = [
-            ("home", "Home", h.clone()),
             ("desktop", "Desktop", h.join("Desktop")),
             ("downloads", "Downloads", h.join("Downloads")),
             ("documents", "Documents", h.join("Documents")),
             ("pictures", "Pictures", h.join("Pictures")),
+            ("music", "Music", h.join("Music")),
+            ("videos", "Videos", h.join("Videos")),
         ];
         for (id, label, path) in candidates {
             if path.exists() {
@@ -214,6 +269,7 @@ pub fn get_special_folders() -> Vec<SpecialFolder> {
             }
         }
     }
+
     out
 }
 
@@ -223,7 +279,9 @@ pub fn list_drives() -> Vec<DriveInfo> {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
         use windows::core::PCWSTR;
-        use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetLogicalDrives};
+        use windows::Win32::Storage::FileSystem::{
+            GetDiskFreeSpaceExW, GetLogicalDrives, GetVolumeInformationW,
+        };
 
         let mut drives = Vec::new();
         let mask = unsafe { GetLogicalDrives() };
@@ -248,11 +306,34 @@ pub fn list_drives() -> Vec<DriveInfo> {
                     .is_ok()
                 };
                 if ok && total > 0 {
+                    let mut vol_name = [0u16; 261];
+                    let vol_ok = unsafe {
+                        GetVolumeInformationW(
+                            PCWSTR(wide.as_ptr()),
+                            Some(&mut vol_name),
+                            None,
+                            None,
+                            None,
+                            None,
+                        )
+                        .is_ok()
+                    };
+                    let real_label = if vol_ok {
+                        let end = vol_name.iter().position(|&c| c == 0).unwrap_or(0);
+                        String::from_utf16_lossy(&vol_name[..end]).trim().to_string()
+                    } else {
+                        String::new()
+                    };
+                    let label = if real_label.is_empty() {
+                        format!("Local Disk ({letter}:)")
+                    } else {
+                        format!("{real_label} ({letter}:)")
+                    };
                     let used = total.saturating_sub(total_free);
                     let pct = ((used as f64 / total as f64) * 100.0).round() as u8;
                     drives.push(DriveInfo {
                         letter: format!("{letter}:"),
-                        label: format!("Local Disk ({letter}:)"),
+                        label,
                         path: root,
                         total_bytes: total,
                         free_bytes: total_free,
@@ -304,7 +385,24 @@ pub fn list_directory(path: &str) -> Result<DirListing, String> {
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let is_hidden = name.starts_with('.');
+        #[cfg(windows)]
+        let (is_hidden, is_system) = {
+            use std::os::windows::fs::MetadataExt;
+            let attrs = meta.file_attributes();
+            const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+            const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+            (
+                name.starts_with('.') || (attrs & FILE_ATTRIBUTE_HIDDEN) != 0,
+                (attrs & FILE_ATTRIBUTE_SYSTEM) != 0,
+            )
+        };
+        #[cfg(not(windows))]
+        let (is_hidden, is_system) = (name.starts_with('.'), false);
+
+        // Skip OS-protected system entries (e.g. pagefile.sys, hiberfil.sys, $Recycle.Bin)
+        if is_system {
+            continue;
+        }
         let full_path = entry_path.to_string_lossy().to_string();
 
         items.push(FileEntry {
@@ -820,6 +918,19 @@ mod tests {
         }
         assert!(unique_dest(&flood, std::ffi::OsStr::new("x.txt")).is_err());
 
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn image_preview_returns_single_data_url_prefix() {
+        let tmp = fresh_dir("img_preview");
+        let img = tmp.join("pixel.png");
+        fs::write(&img, [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
+        let prev = read_preview(img.to_str().unwrap(), 1024).unwrap();
+        assert_eq!(prev.preview_kind, "image");
+        assert_eq!(prev.mime.as_deref(), Some("image/png"));
+        assert!(prev.content.starts_with("data:image/png;base64,"));
+        assert!(!prev.content.starts_with("data:image/png;base64,data:"));
         let _ = fs::remove_dir_all(&tmp);
     }
 }
