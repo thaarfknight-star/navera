@@ -24,12 +24,12 @@ pub struct SurfacePrefs {
     pub bezel: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 fn default_hotkey() -> String {
     "Alt+Space".into()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NaveraConfig {
     pub theme: String,
     pub replace_explorer: bool,
