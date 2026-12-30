@@ -27,36 +27,34 @@ function applySurfaceTheme(config: NaveraConfig) {
   let panelBg: string;
 
   if (t === 'liquid') {
-    const alpha = +(0.62 + frostFrac * 0.28).toFixed(3);
-    const panelAlpha = +(0.44 + frostFrac * 0.24).toFixed(3);
-    frostBg = `rgba(12, 16, 26, ${alpha})`;
-    panelBg = `rgba(10, 14, 22, ${panelAlpha})`;
+    frostBg = `rgba(255, 255, 255, ${+(frostFrac * 0.28).toFixed(3)})`;
+    panelBg = `rgba(255, 255, 255, ${+(frostFrac * 0.1).toFixed(3)})`;
   } else if (t === 'carbon') {
-    frostBg = `rgba(15, 18, 25, ${+Math.max(0.78, frostFrac).toFixed(3)})`;
-    panelBg = `rgba(11, 14, 20, ${+(Math.max(0.78, frostFrac) * 0.86).toFixed(3)})`;
+    frostBg = `rgba(15, 18, 25, ${+frostFrac.toFixed(3)})`;
+    panelBg = `rgba(11, 14, 20, ${+(frostFrac * 0.82).toFixed(3)})`;
   } else {
-    frostBg = `rgba(255, 255, 255, ${+Math.max(0.84, frostFrac).toFixed(3)})`;
-    panelBg = `rgba(244, 247, 251, ${+(Math.max(0.84, frostFrac) * 0.9).toFixed(3)})`;
+    frostBg = `rgba(255, 255, 255, ${+frostFrac.toFixed(3)})`;
+    panelBg = `rgba(244, 247, 251, ${+(frostFrac * 0.86).toFixed(3)})`;
   }
 
   const sat = (1.35 + (p.refraction / 40) * 0.55).toFixed(2);
-  const bri = (1.02 + (p.refraction / 40) * 0.08).toFixed(2);
-  const effBlur = p.blur > 0 ? p.blur : p.refraction > 0 ? Math.max(8, Math.round(p.refraction * 0.6)) : 0;
+  const bri = (1.03 + (p.refraction / 40) * 0.12).toFixed(2);
+  const effBlur = p.blur > 0 ? p.blur : p.refraction > 0 ? Math.max(6, Math.round(p.refraction * 0.5)) : 0;
   const backdrop = `blur(${effBlur}px) saturate(${sat}) brightness(${bri})`;
-  const webkitBackdrop = `blur(${Math.max(p.blur, p.refraction > 0 ? 10 : p.blur)}px) saturate(1.6) brightness(1.06)`;
+  const webkitBackdrop = `blur(${Math.max(p.blur, p.refraction > 0 ? 8 : p.blur)}px) saturate(1.8) brightness(1.15) contrast(1.05)`;
 
-  const rimPx = +(bezelFrac * 2.5).toFixed(2);
-  const rimAlpha = +(bezelFrac * 0.55).toFixed(2);
-  const innerGlow = Math.round(bezelFrac * 20);
-  const innerAlpha = +(bezelFrac * 0.25).toFixed(2);
-  const outline = t === 'light' ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.18)';
-  const spec = `rgba(255, 255, 255, ${t === 'light' ? Math.min(0.9, rimAlpha) : rimAlpha})`;
+  const rimPx = +(bezelFrac * 3).toFixed(2);
+  const rimAlpha = +bezelFrac.toFixed(2);
+  const innerGlow = Math.round(bezelFrac * 24);
+  const innerAlpha = +(bezelFrac * 0.4).toFixed(2);
+  const outline = t === 'light' ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.15)';
+  const spec = `rgba(255, 255, 255, ${t === 'light' ? Math.min(0.95, rimAlpha) : rimAlpha})`;
 
   const shadow = [
     `inset 0 0 0 1px ${outline}`,
     `inset ${rimPx}px ${rimPx}px 0 ${spec}`,
     `inset 0 0 ${innerGlow}px rgba(255, 255, 255, ${innerAlpha})`,
-    `0 12px 40px rgba(0, 0, 0, ${t === 'light' ? 0.18 : 0.38})`,
+    `0 8px 32px rgba(0, 0, 0, ${t === 'light' ? 0.14 : 0.25})`,
   ].join(', ');
 
   root.style.setProperty('--lg-radius', `${p.radius}px`);

@@ -4,17 +4,17 @@
 
 :root, [data-theme="liquid"] {
   --bg-desktop: transparent;
-  --surface: rgba(255, 255, 255, 0.09);
-  --surface-hover: rgba(255, 255, 255, 0.16);
-  --surface-active: rgba(255, 255, 255, 0.22);
-  --border: rgba(255, 255, 255, 0.18);
-  --text-primary: #f8fafc;
+  --surface: rgba(255, 255, 255, 0.08);
+  --surface-hover: rgba(255, 255, 255, 0.14);
+  --surface-active: rgba(255, 255, 255, 0.18);
+  --border: rgba(255, 255, 255, 0.16);
+  --text-primary: #ffffff;
   --text-secondary: #e2e8f0;
   --text-muted: #cbd5e1;
   --accent: #fb923c;
-  --accent-soft: rgba(251, 146, 60, 0.24);
+  --accent-soft: rgba(251, 146, 60, 0.22);
   --accent-2: #7dd3fc;
-  --code-bg: rgba(8, 12, 22, 0.56);
+  --code-bg: rgba(8, 12, 22, 0.42);
 }
 
 [data-theme="carbon"] {
@@ -59,8 +59,8 @@ html, body, #root {
 }
 
 .win-shell, .glass-modal {
-  border-radius: var(--lg-radius, 22px);
-  background: var(--lg-frost-bg, rgba(12, 16, 26, 0.72));
+  border-radius: var(--lg-radius, 28px);
+  background: var(--lg-frost-bg, rgba(255, 255, 255, 0));
   box-shadow: var(--lg-shadow);
   backdrop-filter: var(--lg-backdrop);
   -webkit-backdrop-filter: var(--lg-webkit-backdrop);

@@ -4,9 +4,19 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const CURRENT_VERSION = '0.2.0';
+export const CURRENT_VERSION = '0.2.1';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '0.2.1',
+    date: '2026-12-30',
+    highlights: [
+      'Restored classic v0.1.1 transparent Liquid Glass look (removed native Acrylic/Mica backdrop tint and dark scrim).',
+      'Full search across all local, removable, and mapped network drives plus all user/project folders with incremental drive-by-drive live indexing.',
+      'Removed System Tray icon completely so closing the main window exits cleanly with no duplicate tray icons.',
+      'Native Windows-like frameless window move and resize via 8 invisible edge/corner resize handles, titlebar dragging, and double-click maximize/restore.',
+    ],
+  },
   {
     version: '0.2.0',
     date: '2026-12-30',
