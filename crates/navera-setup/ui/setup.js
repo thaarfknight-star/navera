@@ -29,8 +29,6 @@ const I18N = {
     modeTitle: "How should Navera integrate with Windows?",
     modeStandalone: "Standalone App",
     modeStandaloneDesc: "Install as a separate app alongside Windows File Explorer.",
-    modeExplorer: "Replace File Explorer (Win+E)",
-    modeExplorerDesc: "Open folders & Win+E in Navera via safe per-user HKCU override.",
     modeShell: "Full Shell Replacement + Services",
     modeShellDesc: "WinRust-style Winlogon Shell replacement & WSearch optimization with automatic backup & restore.",
     disableWSearch: "Pause Windows Search (WSearch) service to save RAM (restored on uninstall)",
@@ -73,8 +71,6 @@ const I18N = {
     modeTitle: "نحوه نصب و ادغام Navera با ویندوز",
     modeStandalone: "برنامه مجزا (Standalone)",
     modeStandaloneDesc: "نصب به‌عنوان یک برنامه جداگانه در کنار فایل اکسپلورر ویندوز.",
-    modeExplorer: "جایگزینی فایل اکسپلورر (Win+E)",
-    modeExplorerDesc: "باز شدن پوشه‌ها و کلید Win+E در Navera با روش ایمن و بازگشت‌پذیر HKCU.",
     modeShell: "جایگزینی کامل Shell و سرویس‌ها (سبک WinRust)",
     modeShellDesc: "تنظیم به‌عنوان Shell کاربر در Winlogon و بهینه‌سازی سرویس WSearch با بکاپ و بازگردانی خودکار.",
     disableWSearch: "توقف سرویس Windows Search (WSearch) برای کاهش مصرف رم (هنگام حذف برمی‌گردد)",
@@ -110,7 +106,6 @@ function setLang(l) {
 
 function syncModeCards() {
   $("modeStandaloneCard").classList.toggle("active", installMode === "standalone");
-  $("modeExplorerCard").classList.toggle("active", installMode === "replace_explorer");
   $("modeShellCard").classList.toggle("active", installMode === "full_shell");
   $("wsearchRow").classList.toggle("hidden", installMode !== "full_shell");
 }
@@ -133,8 +128,6 @@ function render() {
   $("lblModeTitle").textContent = s.modeTitle;
   $("lblModeStandalone").textContent = s.modeStandalone;
   $("lblModeStandaloneDesc").textContent = s.modeStandaloneDesc;
-  $("lblModeExplorer").textContent = s.modeExplorer;
-  $("lblModeExplorerDesc").textContent = s.modeExplorerDesc;
   $("lblModeShell").textContent = s.modeShell;
   $("lblModeShellDesc").textContent = s.modeShellDesc;
   $("lblDisableWSearch").textContent = s.disableWSearch;
