@@ -68,6 +68,8 @@ import {
   watchDir,
   winClose,
   winMinimize,
+  winStartDragging,
+  winStartResize,
   winToggleMaximize,
 } from './api';
 import { ContextMenu, type ContextMenuState } from './components/ContextMenu';
@@ -258,38 +260,34 @@ export default function App() {
     let panelBg: string;
 
     if (theme === 'liquid') {
-      const alpha = +(0.62 + frostFrac * 0.28).toFixed(3);
-      const panelAlpha = +(0.44 + frostFrac * 0.24).toFixed(3);
-      frostBg = `rgba(12, 16, 26, ${alpha})`;
-      panelBg = `rgba(10, 14, 22, ${panelAlpha})`;
+      frostBg = `rgba(255, 255, 255, ${+(frostFrac * 0.28).toFixed(3)})`;
+      panelBg = `rgba(255, 255, 255, ${+(frostFrac * 0.1).toFixed(3)})`;
     } else if (theme === 'carbon') {
-      const alpha = +Math.max(0.78, frostFrac).toFixed(3);
-      frostBg = `rgba(15, 18, 25, ${alpha})`;
-      panelBg = `rgba(11, 14, 20, ${+(alpha * 0.88).toFixed(3)})`;
+      frostBg = `rgba(15, 18, 25, ${+frostFrac.toFixed(3)})`;
+      panelBg = `rgba(11, 14, 20, ${+(frostFrac * 0.82).toFixed(3)})`;
     } else {
-      const alpha = +Math.max(0.86, frostFrac).toFixed(3);
-      frostBg = `rgba(255, 255, 255, ${alpha})`;
-      panelBg = `rgba(244, 247, 251, ${+(alpha * 0.92).toFixed(3)})`;
+      frostBg = `rgba(255, 255, 255, ${+frostFrac.toFixed(3)})`;
+      panelBg = `rgba(244, 247, 251, ${+(frostFrac * 0.86).toFixed(3)})`;
     }
 
     const sat = (1.35 + (p.refraction / 40) * 0.55).toFixed(2);
-    const bri = (1.02 + (p.refraction / 40) * 0.08).toFixed(2);
-    const effBlur = p.blur > 0 ? p.blur : p.refraction > 0 ? Math.max(8, Math.round(p.refraction * 0.6)) : 0;
+    const bri = (1.03 + (p.refraction / 40) * 0.12).toFixed(2);
+    const effBlur = p.blur > 0 ? p.blur : p.refraction > 0 ? Math.max(6, Math.round(p.refraction * 0.5)) : 0;
     const backdrop = `blur(${effBlur}px) saturate(${sat}) brightness(${bri})`;
-    const webkitBackdrop = `blur(${Math.max(p.blur, p.refraction > 0 ? 10 : p.blur)}px) saturate(1.6) brightness(1.06)`;
+    const webkitBackdrop = `blur(${Math.max(p.blur, p.refraction > 0 ? 8 : p.blur)}px) saturate(1.8) brightness(1.15) contrast(1.05)`;
 
-    const rimPx = +(bezelFrac * 2.5).toFixed(2);
-    const rimAlpha = +(bezelFrac * 0.55).toFixed(2);
-    const innerGlow = Math.round(bezelFrac * 20);
-    const innerAlpha = +(bezelFrac * 0.25).toFixed(2);
-    const outline = theme === 'light' ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.18)';
-    const spec = `rgba(255, 255, 255, ${theme === 'light' ? Math.min(0.9, rimAlpha) : rimAlpha})`;
+    const rimPx = +(bezelFrac * 3).toFixed(2);
+    const rimAlpha = +bezelFrac.toFixed(2);
+    const innerGlow = Math.round(bezelFrac * 24);
+    const innerAlpha = +(bezelFrac * 0.4).toFixed(2);
+    const outline = theme === 'light' ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.15)';
+    const spec = `rgba(255, 255, 255, ${theme === 'light' ? Math.min(0.95, rimAlpha) : rimAlpha})`;
 
     const shadow = [
       `inset 0 0 0 1px ${outline}`,
       `inset ${rimPx}px ${rimPx}px 0 ${spec}`,
       `inset 0 0 ${innerGlow}px rgba(255, 255, 255, ${innerAlpha})`,
-      `0 10px 34px rgba(0, 0, 0, ${theme === 'light' ? 0.15 : 0.34})`,
+      `0 8px 32px rgba(0, 0, 0, ${theme === 'light' ? 0.14 : 0.25})`,
     ].join(', ');
 
     root.style.setProperty('--lg-radius', `${p.radius}px`);
@@ -855,11 +853,38 @@ export default function App() {
   const isCut = (item: FileEntry) =>
     clipboard?.mode === 'cut' && clipboard.items.some((c) => c.path === item.path);
 
+  const handleHeaderMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button, input, [data-no-drag]')) return;
+    winStartDragging().catch(() => {});
+  };
+
+  const handleHeaderDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
+    if ((e.target as HTMLElement).closest('button, input, [data-no-drag]')) return;
+    winToggleMaximize().catch(() => {});
+  };
+
   return (
     <div className="h-screen w-screen p-2 flex flex-col relative select-none bg-transparent">
+      {/* Native frameless window edge & corner resize handles */}
+      <div className="fixed top-0 left-3 right-3 h-2 z-50 cursor-ns-resize" onMouseDown={() => winStartResize('n')} />
+      <div className="fixed bottom-0 left-3 right-3 h-2 z-50 cursor-ns-resize" onMouseDown={() => winStartResize('s')} />
+      <div className="fixed top-3 bottom-3 left-0 w-2 z-50 cursor-ew-resize" onMouseDown={() => winStartResize('w')} />
+      <div className="fixed top-3 bottom-3 right-0 w-2 z-50 cursor-ew-resize" onMouseDown={() => winStartResize('e')} />
+      <div className="fixed top-0 left-0 w-3.5 h-3.5 z-50 cursor-nwse-resize" onMouseDown={() => winStartResize('nw')} />
+      <div className="fixed top-0 right-0 w-3.5 h-3.5 z-50 cursor-nesw-resize" onMouseDown={() => winStartResize('ne')} />
+      <div className="fixed bottom-0 left-0 w-3.5 h-3.5 z-50 cursor-nesw-resize" onMouseDown={() => winStartResize('sw')} />
+      <div className="fixed bottom-0 right-0 w-3.5 h-3.5 z-50 cursor-nwse-resize" onMouseDown={() => winStartResize('se')} />
+
       <main className="win-shell flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* Titlebar & Tabs */}
-        <header className="flex items-center justify-between gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }} data-tauri-drag-region>
+        <header
+          className="flex items-center justify-between gap-2 px-3 py-2"
+          style={{ borderBottom: '1px solid var(--border)' }}
+          data-tauri-drag-region
+          onMouseDown={handleHeaderMouseDown}
+          onDoubleClick={handleHeaderDoubleClick}
+        >
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <span className="font-semibold text-sm tracking-tight px-1 shrink-0" style={{ color: 'var(--accent)' }}>Navera</span>
             <div className="flex items-center gap-1 overflow-x-auto min-w-0">
@@ -869,6 +894,7 @@ export default function App() {
                 return (
                   <div
                     key={tab.id}
+                    data-no-drag
                     onClick={() => setActiveTabId(tab.id)}
                     className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs cursor-pointer shrink-0 nav-hover"
                     style={{

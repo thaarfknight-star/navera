@@ -50,7 +50,7 @@ impl Default for NaveraConfig {
             ntfs_mft_index: true,
             quiet_minimized: true,
             hotkey: default_hotkey(),
-            liquid: SurfacePrefs { radius: 22, frost: 35, blur: 18, refraction: 14, bezel: 45 },
+            liquid: SurfacePrefs { radius: 28, frost: 0, blur: 0, refraction: 14, bezel: 50 },
             carbon: SurfacePrefs { radius: 18, frost: 86, blur: 20, refraction: 0, bezel: 25 },
             light: SurfacePrefs { radius: 18, frost: 88, blur: 20, refraction: 0, bezel: 22 },
         }

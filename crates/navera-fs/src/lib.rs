@@ -280,8 +280,12 @@ pub fn list_drives() -> Vec<DriveInfo> {
         use std::os::windows::ffi::OsStrExt;
         use windows::core::PCWSTR;
         use windows::Win32::Storage::FileSystem::{
-            GetDiskFreeSpaceExW, GetLogicalDrives, GetVolumeInformationW,
+            GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
         };
+        const DRIVE_REMOVABLE: u32 = 2;
+        const DRIVE_FIXED: u32 = 3;
+        const DRIVE_REMOTE: u32 = 4;
+        const DRIVE_RAMDISK: u32 = 6;
 
         let mut drives = Vec::new();
         let mask = unsafe { GetLogicalDrives() };
@@ -293,6 +297,14 @@ pub fn list_drives() -> Vec<DriveInfo> {
                     .encode_wide()
                     .chain(std::iter::once(0))
                     .collect();
+                let dtype = unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) };
+                let supported_type = matches!(
+                    dtype,
+                    DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_REMOTE | DRIVE_RAMDISK
+                );
+                if !supported_type {
+                    continue;
+                }
                 let mut free_avail = 0u64;
                 let mut total = 0u64;
                 let mut total_free = 0u64;
@@ -305,7 +317,8 @@ pub fn list_drives() -> Vec<DriveInfo> {
                     )
                     .is_ok()
                 };
-                if ok && total > 0 {
+                // Network drives (DRIVE_REMOTE) are included even if free-space query fails or returns 0.
+                if (ok && total > 0) || dtype == DRIVE_REMOTE {
                     let mut vol_name = [0u16; 261];
                     let vol_ok = unsafe {
                         GetVolumeInformationW(
@@ -324,13 +337,21 @@ pub fn list_drives() -> Vec<DriveInfo> {
                     } else {
                         String::new()
                     };
-                    let label = if real_label.is_empty() {
-                        format!("Local Disk ({letter}:)")
-                    } else {
+                    let label = if !real_label.is_empty() {
                         format!("{real_label} ({letter}:)")
+                    } else if dtype == DRIVE_REMOTE {
+                        format!("Network Drive ({letter}:)")
+                    } else if dtype == DRIVE_REMOVABLE {
+                        format!("Removable Disk ({letter}:)")
+                    } else {
+                        format!("Local Disk ({letter}:)")
                     };
                     let used = total.saturating_sub(total_free);
-                    let pct = ((used as f64 / total as f64) * 100.0).round() as u8;
+                    let pct = if total > 0 {
+                        ((used as f64 / total as f64) * 100.0).round() as u8
+                    } else {
+                        0
+                    };
                     drives.push(DriveInfo {
                         letter: format!("{letter}:"),
                         label,

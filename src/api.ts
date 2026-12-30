@@ -35,7 +35,7 @@ export const DEFAULT_CONFIG: NaveraConfig = {
   replaceExplorer: false,
   ntfsMftIndex: true,
   quietMinimized: true,
-  liquid: { radius: 22, frost: 35, blur: 18, refraction: 14, bezel: 45 },
+  liquid: { radius: 28, frost: 0, blur: 0, refraction: 14, bezel: 50 },
   carbon: { radius: 18, frost: 86, blur: 20, refraction: 0, bezel: 25 },
   light: { radius: 18, frost: 88, blur: 20, refraction: 0, bezel: 22 },
 };
@@ -268,6 +268,16 @@ export async function winToggleMaximize(): Promise<void> {
 
 export async function winClose(): Promise<void> {
   if (isTauri()) return tauriInvoke<void>('cmd_win_close');
+}
+
+export async function winStartDragging(): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_win_start_dragging');
+}
+
+export type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+export async function winStartResize(direction: ResizeDir): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_win_start_resize', { direction });
 }
 
 export async function getInitialPath(): Promise<string | null> {

@@ -68,12 +68,8 @@ impl Default for MftIndex {
             dir_lookup: HashMap::new(),
             entries: Vec::new(),
             excludes: vec![
-                "node_modules",
-                "target",
-                ".git",
                 "$Recycle.Bin",
                 "System Volume Information",
-                "WinSxS",
             ],
             source: "empty".into(),
             is_complete: false,
@@ -201,6 +197,37 @@ impl MftIndex {
         self.dir_lookup.shrink_to_fit();
     }
 
+    /// Appends all entries from a single-volume index into this index and updates metadata.
+    pub fn merge_from(&mut self, other: &MftIndex, used_mft: bool, elapsed_ms: f64) {
+        for e in &other.entries {
+            let parent = other
+                .dirs
+                .get(e.parent_id as usize)
+                .map(|s| s.as_ref())
+                .unwrap_or("");
+            self.push_entry(e.name.to_string(), parent, e.is_dir, e.size_bytes);
+        }
+        for v in &other.volumes {
+            if !self.volumes.contains(v) {
+                self.volumes.push(v.clone());
+            }
+        }
+        self.source = match (self.source.as_str(), used_mft) {
+            ("empty", true) => "ntfs-mft".into(),
+            ("empty", false) => "walk-fallback".into(),
+            ("ntfs-mft", false) | ("walk-fallback", true) => "mixed".into(),
+            (existing, _) => existing.into(),
+        };
+        self.is_complete = true;
+        self.status_note = match self.source.as_str() {
+            "ntfs-mft" => "Direct NTFS MFT index (complete).".into(),
+            "mixed" => "Mixed NTFS MFT + full local & network folder scan.".into(),
+            "walk-fallback" => "Full folder scan across all local & network drives.".into(),
+            _ => "Indexing drives...".into(),
+        };
+        self.last_elapsed_ms += elapsed_ms;
+    }
+
     /// Indexes a Windows drive letter via raw NTFS MFT/USN Journal when elevated,
     /// automatically falling back to fast filtered directory traversal otherwise.
     pub fn index_volume(&mut self, drive_letter: char, max_entries: usize) -> (usize, bool) {
@@ -254,7 +281,7 @@ impl MftIndex {
         self.status_note = match self.source.as_str() {
             "ntfs-mft" => "Direct NTFS MFT index (complete).".into(),
             "mixed" => "Mixed NTFS MFT + standard folder scan.".into(),
-            "walk-fallback" => "Standard folder scan (non-elevated; excludes system/build dirs).".into(),
+            "walk-fallback" => "Full folder scan across all local & network drives.".into(),
             _ => "No drives indexed.".into(),
         };
         self.last_elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;

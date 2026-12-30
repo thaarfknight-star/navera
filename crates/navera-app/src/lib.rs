@@ -16,24 +16,22 @@ use navera_win32::{
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
+use std::time::{Duration, Instant};
+use tauri::{
+    AppHandle, Emitter, Manager, ResizeDirection, State, WebviewUrl, WebviewWindowBuilder, Window,
+    WindowEvent,
+};
 
 struct AppState {
     index: Arc<Mutex<MftIndex>>,
     history: Mutex<OperationHistory>,
     watcher: Mutex<Option<RecommendedWatcher>>,
     initial_path: Option<String>,
-    quitting: Arc<AtomicBool>,
     hotkey_status: Arc<Mutex<String>>,
 }
 
 /// Ensures the main Explorer window exists, is unminimized, visible, and focused.
-/// Recreates `main` if it was previously closed so Bar, Launcher, and Tray always work.
 fn ensure_main_window(app: &AppHandle) {
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.unminimize();
@@ -48,11 +46,11 @@ fn ensure_main_window(app: &AppHandle) {
         .decorations(false)
         .transparent(true)
         .shadow(false)
+        .resizable(true)
         .drag_and_drop(false)
         .center()
         .build()
     {
-        apply_native_vibrancy(&win, &load_config().theme);
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -60,31 +58,6 @@ fn ensure_main_window(app: &AppHandle) {
 
 /// Lazy-creates the Alt+Space Quick Launcher on demand and destroys it when dismissed
 /// so idle RAM never pays for an unused WebView2 instance.
-
-/// Applies native Windows 11 Acrylic/Mica (with Windows 10 blur fallback) for Liquid Glass,
-/// and clears native backdrop effects for solid Carbon Rust / Arctic Light themes.
-fn apply_native_vibrancy(window: &tauri::WebviewWindow, theme: &str) {
-    #[cfg(windows)]
-    {
-        if theme == "liquid" {
-            let _ = window_vibrancy::clear_mica(window);
-            if window_vibrancy::apply_acrylic(window, Some((14, 18, 28, 175))).is_err()
-                && window_vibrancy::apply_mica(window, Some(true)).is_err()
-            {
-                let _ = window_vibrancy::apply_blur(window, Some((14, 18, 28, 195)));
-            }
-        } else {
-            let _ = window_vibrancy::clear_acrylic(window);
-            let _ = window_vibrancy::clear_mica(window);
-            let _ = window_vibrancy::clear_blur(window);
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (window, theme);
-    }
-}
-
 fn toggle_launcher_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("launcher") {
         let _ = win.close();
@@ -106,7 +79,6 @@ fn toggle_launcher_window(app: &AppHandle) {
     .center()
     .build()
     {
-        apply_native_vibrancy(&win, &load_config().theme);
         let _ = win.show();
         let _ = win.set_focus();
         let _ = app.emit("navera-launcher-shown", ());
@@ -134,7 +106,6 @@ fn open_bar_window(app: &AppHandle) -> bool {
     .resizable(false)
     .build()
     {
-        apply_native_vibrancy(&win, &load_config().theme);
         let _ = win.show();
         let _ = app.emit("navera-bar-shown", ());
         return true;
@@ -148,6 +119,54 @@ fn collect_drive_letters() -> Vec<char> {
         .filter_map(|d| d.letter.chars().next())
         .filter(|c| c.is_ascii_alphabetic())
         .collect()
+}
+
+/// Indexes every detected local, removable, and mapped network drive incrementally,
+/// merging each drive into the live index and notifying the UI right away.
+fn index_all_drives_incremental(shared_index: &Arc<Mutex<MftIndex>>, app: &AppHandle) -> IndexStats {
+    if let Ok(mut guard) = shared_index.lock() {
+        guard.clear();
+    }
+    let letters = collect_drive_letters();
+    if letters.is_empty() {
+        let started = Instant::now();
+        let mut temp = MftIndex::default();
+        temp.index_directory(Path::new("/"), 0);
+        temp.shrink_to_fit();
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        if let Ok(mut guard) = shared_index.lock() {
+            guard.merge_from(&temp, false, elapsed);
+            guard.shrink_to_fit();
+            let stats = guard.stats();
+            let _ = app.emit("navera-index-ready", stats.clone());
+            return stats;
+        }
+        return temp.stats();
+    }
+
+    let mut latest_stats = IndexStats {
+        total_indexed: 0,
+        source: "empty".into(),
+        is_complete: false,
+        status_note: "Indexing drives...".into(),
+        volumes: Vec::new(),
+        last_elapsed_ms: 0.0,
+    };
+
+    for ch in letters {
+        let started = Instant::now();
+        let mut vol_idx = MftIndex::default();
+        let (_count, used_mft) = vol_idx.index_volume(ch, 0);
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        if let Ok(mut guard) = shared_index.lock() {
+            guard.merge_from(&vol_idx, used_mft, elapsed);
+            guard.shrink_to_fit();
+            latest_stats = guard.stats();
+        }
+        let _ = app.emit("navera-index-ready", latest_stats.clone());
+    }
+
+    latest_stats
 }
 
 #[tauri::command]
@@ -384,24 +403,14 @@ async fn cmd_index_root(state: State<'_, AppState>, root: String) -> Result<usiz
 }
 
 #[tauri::command]
-async fn cmd_index_all_drives(state: State<'_, AppState>) -> Result<IndexStats, String> {
+async fn cmd_index_all_drives(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<IndexStats, String> {
     let index = Arc::clone(&state.index);
-    tauri::async_runtime::spawn_blocking(move || {
-        let letters = collect_drive_letters();
-        let mut temp = MftIndex::default();
-        if letters.is_empty() {
-            temp.index_directory(Path::new("/"), 0);
-            temp.shrink_to_fit();
-        } else {
-            temp.index_all_drives(&letters, 0);
-        }
-        let stats = temp.stats();
-        let mut idx = index.lock().map_err(|e| e.to_string())?;
-        *idx = temp;
-        Ok(stats)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || index_all_drives_incremental(&index, &app))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -480,11 +489,6 @@ fn cmd_load_config() -> NaveraConfig {
 #[tauri::command]
 fn cmd_save_config(app: AppHandle, cfg: NaveraConfig) -> Result<(), String> {
     save_config(&cfg)?;
-    for label in ["main", "bar", "launcher"] {
-        if let Some(w) = app.get_webview_window(label) {
-            apply_native_vibrancy(&w, &cfg.theme);
-        }
-    }
     let _ = app.emit("navera-theme-changed", &cfg);
     Ok(())
 }
@@ -532,15 +536,33 @@ fn cmd_win_close(window: Window) -> Result<(), String> {
     window.close().map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn cmd_win_start_dragging(window: Window) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_win_start_resize(window: Window, direction: String) -> Result<(), String> {
+    let dir = match direction.as_str() {
+        "n" => ResizeDirection::North,
+        "s" => ResizeDirection::South,
+        "e" => ResizeDirection::East,
+        "w" => ResizeDirection::West,
+        "ne" => ResizeDirection::NorthEast,
+        "nw" => ResizeDirection::NorthWest,
+        "se" => ResizeDirection::SouthEast,
+        "sw" => ResizeDirection::SouthWest,
+        _ => return Err(format!("Invalid resize direction: {direction}")),
+    };
+    window.start_resize_dragging(dir).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     let shared_index = Arc::new(Mutex::new(MftIndex::default()));
     let startup_index = Arc::clone(&shared_index);
     let args: Vec<String> = std::env::args().collect();
     let shell_mode = args.iter().any(|a| a == "--shell");
     let initial_path = parse_initial_dir_arg(args);
-    let quitting = Arc::new(AtomicBool::new(false));
-    let quitting_for_events = Arc::clone(&quitting);
-    let quitting_for_tray = Arc::clone(&quitting);
     let hotkey_status = Arc::new(Mutex::new("Pending...".to_string()));
     let hotkey_status_cb = Arc::clone(&hotkey_status);
     let cfg_hotkey = load_config().hotkey;
@@ -551,15 +573,12 @@ pub fn run() {
             history: Mutex::new(OperationHistory::default()),
             watcher: Mutex::new(None),
             initial_path,
-            quitting,
             hotkey_status,
         })
-        .on_window_event(move |window, event| match event {
-            WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
-                if !quitting_for_events.load(Ordering::SeqCst) {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { .. } if window.label() == "main" => {
+                // Exit cleanly with no residual tray icon or background instance
+                window.app_handle().exit(0);
             }
             WindowEvent::Focused(false) if window.label() == "launcher" => {
                 let _ = window.close();
@@ -567,51 +586,6 @@ pub fn run() {
             _ => {}
         })
         .setup(move |app| {
-            // Native System Tray so global hotkey & Bar remain alive when main window is closed
-            let item_open = MenuItem::with_id(app, "open", "Open Navera", true, None::<&str>)?;
-            let item_search = MenuItem::with_id(app, "search", "Quick Search", true, None::<&str>)?;
-            let item_bar = MenuItem::with_id(app, "bar", "Toggle Navera Bar", true, None::<&str>)?;
-            let item_quit = MenuItem::with_id(app, "quit", "Quit Navera", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&item_open, &item_search, &item_bar, &item_quit])?;
-
-            let mut tray_builder = TrayIconBuilder::with_id("navera-tray")
-                .tooltip("Navera File Explorer")
-                .menu(&tray_menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(move |app, event| match event.id.as_ref() {
-                    "open" => ensure_main_window(app),
-                    "search" => toggle_launcher_window(app),
-                    "bar" => {
-                        if let Some(w) = app.get_webview_window("bar") {
-                            let _ = w.close();
-                        } else {
-                            let _ = open_bar_window(app);
-                        }
-                    }
-                    "quit" => {
-                        quitting_for_tray.store(true, Ordering::SeqCst);
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        ensure_main_window(tray.app_handle());
-                    }
-                });
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
-            }
-            let _ = tray_builder.build(app);
-
-            if let Some(main_win) = app.get_webview_window("main") {
-                apply_native_vibrancy(&main_win, &load_config().theme);
-            }
             if shell_mode {
                 let _ = open_bar_window(app.handle());
             }
@@ -635,23 +609,11 @@ pub fn run() {
                 },
             );
 
-            // Defer compact MFT indexing by 3s so window startup is instant & low-RAM
+            // Start incremental indexing across all local, removable, and network drives
             let bg_handle = app.handle().clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(3));
-                let letters = collect_drive_letters();
-                let mut temp = MftIndex::default();
-                if letters.is_empty() {
-                    temp.index_directory(Path::new("/"), 0);
-                    temp.shrink_to_fit();
-                } else {
-                    temp.index_all_drives(&letters, 0);
-                }
-                let stats = temp.stats();
-                if let Ok(mut guard) = startup_index.lock() {
-                    *guard = temp;
-                }
-                        let _ = bg_handle.emit("navera-index-ready", stats);
+                std::thread::sleep(Duration::from_millis(300));
+                let _ = index_all_drives_incremental(&startup_index, &bg_handle);
             });
 
             Ok(())
@@ -697,7 +659,9 @@ pub fn run() {
             cmd_download_and_run_update,
             cmd_win_minimize,
             cmd_win_toggle_maximize,
-            cmd_win_close
+            cmd_win_close,
+            cmd_win_start_dragging,
+            cmd_win_start_resize
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run Navera");
