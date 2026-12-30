@@ -16,6 +16,7 @@ export interface NaveraConfig {
   replaceExplorer: boolean;
   ntfsMftIndex: boolean;
   quietMinimized: boolean;
+  hotkey?: string;
   liquid: SurfacePrefs;
   carbon: SurfacePrefs;
   light: SurfacePrefs;
@@ -74,6 +75,8 @@ export interface SearchMatch {
 export interface IndexStats {
   totalIndexed: number;
   source: 'ntfs-mft' | 'walk-fallback' | 'mixed' | 'empty' | string;
+  isComplete?: boolean;
+  statusNote?: string;
   volumes: string[];
   lastElapsedMs: number;
 }
@@ -92,13 +95,19 @@ export interface UpdateInfo {
   updateAvailable: boolean;
   releaseUrl: string;
   setupDownloadUrl: string | null;
+  checksumsUrl: string | null;
+  signatureUrl: string | null;
   changelog: string;
+}
+
+export interface ClipboardItem {
+  path: string;
+  name: string;
 }
 
 export interface ClipboardState {
   mode: 'copy' | 'cut';
-  path: string;
-  name: string;
+  items: ClipboardItem[];
 }
 
 export interface WindowsIntegrationStatus {

@@ -1,25 +1,37 @@
 # Changelog
 
+## [0.2.0] - 2026-12-30
+
+### Security & Data Safety (Phase 1)
+- **Manifest-Only Uninstall & Safe Install Paths**: `navera-installer-core` now records every installed file in `install-manifest.json` and removes only manifest-tracked files on uninstall; blocks drive roots, system directories, and user profile roots, and nests into a `Navera` subfolder when a non-empty folder is chosen.
+- **No Silent Overwrites or Destructive Undos**: `rename_item` rejects existing targets (allowing case-only renames), invalid Windows characters, reserved device names (`CON`, `NUL`, etc.), and path traversal (`..`, `/`, `\`). `create_folder` uses `create_dir` instead of `create_dir_all`, and Undo moves created/copied items to Recycle Bin with confirmation if contents changed.
+- **Copy/Move/ZIP Safety**: Canonicalized self/descendant recursion guard for Copy/Move; strict error propagation and symlink-safe cross-drive Move; atomic `create_new(true)` ZIP creation; `unique_dest` errors cleanly after 999 collisions.
+- **Removed Dangerous Full Shell Mode**: Removed Winlogon Shell replacement from Installer and Settings while preserving safe per-user HKCU `Replace File Explorer (Win+E)` and a legacy Restore button for existing users.
+- **Update Preservation & Verified Pure-Rust Updater**: Updating preserves existing shortcuts, autostart, and `ReplaceExplorer` state. Replaced `curl` in `custom_updater.rs` with pure-Rust `ureq`, randomized temp folders, real network error reporting, mandatory `SHA256SUMS.txt` verification, and `verify_minisign` support.
+
+### Core Functionality (Phase 2)
+- **Image Previews & Windows Drag-and-Drop**: Fixed double `data:<mime>;base64,` prefix in image previews and set `dragDropEnabled: false` in Tauri v2 so HTML5 Drag & Drop works on Windows.
+- **Async Window Commands**: Converted `cmd_toggle_launcher`, `cmd_toggle_bar`, `cmd_focus_main`, and `cmd_open_in_explorer` to `async fn` to avoid WebView2 deadlocks.
+- **Search & MFT Improvements**: Removed arbitrary 40k/60k/depth-5 caps, fixed orphaned MFT parent resolution, precomputed lowercase search fields, switched to top-k selection, added incremental watcher updates, and added frontend debounce + request ID guards.
+- **System Tray, Hotkey Fallback & Known Folders**: Added native System Tray icon, hide-to-tray on close, `ensure_main_window`, launcher blur auto-close, configurable hotkey with fallback, Windows Known Folders API (`SHGetKnownFolderPath`), real drive volume labels (`GetVolumeInformationW`), Windows hidden/system attribute filtering, and atomic `navigateTo`.
+
+### UI/UX & Accessibility (Phase 3)
+- **Readable Liquid Glass & Native Vibrancy**: Integrated `window-vibrancy` (Acrylic/Mica/Blur fallback on Windows) with a dark-frosted scrim ensuring `>= 4.5:1` contrast over both pure white and pure black desktops.
+- **File Explorer Ergonomics**: Removed auto-selection of the first item, guarded global shortcuts when modals are open, preserved native `Ctrl+C` text copy, added multi-select (`Ctrl`/`Shift`/`Ctrl+A`), keyboard navigation (`Arrows`/`Enter`/`Backspace`/type-ahead), inline New Folder rename, and bidirectional Dual-Pane (`← Copy` / `← Move`, Up, editable path).
+- **Settings, Responsive Layout & RTL**: Reset persists via `saveConfig`, slider saves are debounced (250ms), `barVisible` syncs via `cmd_is_bar_open`, theme updates broadcast live to Bar & Launcher, removed `trim_working_set`, added collapsible Sidebar and responsive 820×540 columns, added `EN / فا` RTL toggle, `dir="auto"`, ARIA roles, `.nav-hover` for Arctic Light, and dynamic installer size from embedded manifest.
+
+### Architecture, Security & Performance (Phase 4)
+- **Modular Frontend & List Virtualization**: Decomposed `App.tsx` into `VirtualizedFileList`, `DualPaneView`, `InspectorPanel`, `SettingsDrawer`, `SearchOverlay`, `ContextMenu`, `UpdateModal`, and `utils/i18n.ts`; list view virtualizes rows for smooth scrolling on 50,000+ file folders.
+- **CSP, Path Validation & Streaming ZIP**: Added strict Content Security Policy to `tauri.conf.json`, path validation (`validate_path`) in `navera-fs`, and constant-memory streaming ZIP (`BufReader` + `io::copy`).
+- **Dependencies & Regression Tests**: Upgraded Vite to `^6.4.3` (0 `npm audit` vulnerabilities) and expanded Rust regression test coverage across `navera-fs` and `navera-installer-core`.
+
 ## [0.1.1] - 2026-12-30
 
 ### Fixed
-- **This PC / Folder Handler Bug**: Fixed `enable_shell_replacement` calling `set_default_explorer_enabled(true)` with `current_exe()` during installation (which registered the installer executable instead of `navera-app.exe`). Shell replacement now explicitly passes `app_exe`, and updating from `0.1.0` to `0.1.1` automatically preserves Full Shell mode and repairs the registry entry.
-- **True Transparent Liquid Glass**: Enabled `transparent: true` on the main, launcher, and bar windows and removed the opaque `--bg-desktop` gradient so Liquid Glass renders with zero solid background.
-- **Consistent Glass Performance**: Replaced remaining `backdrop-filter: url(#lg-filter)` calls in `BarApp` and `LauncherApp` with GPU-accelerated `blur / saturate / brightness`.
+- **This PC / Folder Handler Bug**: Fixed installer registering the setup executable instead of `navera-app.exe`.
+- **Transparent Liquid Glass**: Enabled `transparent: true` on the main, launcher, and bar windows.
 
 ## [0.1.0] - 2026-12-30
 
 ### Initial Release
-- **Liquid Glass, Carbon Rust & Arctic Light UI**: Zero-background refractive glass with SVG displacement filter, layered specular bevels, and a live 5-slider Surface Customizer (**Border Radius**, **Frost**, **Blur**, **Refraction**, **Bezel Depth**) with Reset across all 3 themes.
-- **Complete Native File Explorer (`navera-fs`, `navera-win32`, `navera-app`)**:
-  - Multi-tab **List**, **Grid**, and **Dual-Pane** (`Copy →` / `Move →`) browsing with sortable columns and editable address bar.
-  - Real Windows **Quick Access** special folders (Desktop, Downloads, Documents, Pictures, Music, Videos) + NTFS drive usage bars.
-  - Cut/Copy/Paste (`Ctrl+X`/`Ctrl+C`/`Ctrl+V`), In-App **Drag & Drop** (Move or `Ctrl`+Drop to Copy), Inline Rename (`F2`), 50-step **Undo stack** (`Ctrl+Z`), Compress to ZIP, Recycle Bin (`Delete`), **Open in Terminal** (`wt.exe` / `cmd.exe`), and native **Windows Properties** (`ShellExecuteExW`).
-  - Live OS directory watcher (`notify`) and Inspector with text/code + base64 image thumbnail previews.
-- **Direct NTFS MFT / USN Journal Search & Global `Alt+Space` Launcher (`navera-mft`)**:
-  - Direct Windows `DeviceIoControl` (`FSCTL_QUERY_USN_JOURNAL` + `FSCTL_ENUM_USN_DATA`) volume enumeration with automatic fast-walk fallback when non-elevated.
-  - Global Win32 `RegisterHotKey` (`Alt+Space`) floating Liquid Glass launcher with multi-token search, `ext:` / `*.ext` filtering, and built-in zero-eval calculator (`+ - * / ^ %`).
-- **Interactive Setup Choice & Reversible Windows Integration (`navera-setup`, `navera-installer-core`)**:
-  - During installation, users choose between **Standalone App** or **Replace File Explorer (`Win+E`)** via safe per-user HKCU override with automatic backup and one-click restore in Settings or on uninstall.
-  - Self-extracting Zstd installer (`Navera-Setup-0.1.0-x64.exe`), SHA-256 verification (`SHA256SUMS.txt`), clean Add/Remove Programs uninstaller, and Pre-Update What's New Auto-Updater.
-- **Optional Modular `Navera Bar`**: Toggleable floating Liquid Glass top dock with Quick Search, Quick Access shortcuts, and live clock.
+- Initial Rust + Tauri v2 Windows File Explorer with Liquid Glass, Carbon Rust, and Arctic Light themes, NTFS/walk search, `Navera Bar`, and custom Rust installer/uninstaller/updater.

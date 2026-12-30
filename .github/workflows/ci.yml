@@ -35,6 +35,6 @@ jobs:
           npm install
           npm run build
       - name: Test core Rust crates
-        run: cargo test -p navera-fs -p navera-mft -p navera-win32 -p navera-installer-core
+        run: cargo test --locked -p navera-fs -p navera-mft -p navera-win32 -p navera-installer-core
       - name: Check full workspace
-        run: cargo check --workspace
+        run: cargo check --locked --workspace

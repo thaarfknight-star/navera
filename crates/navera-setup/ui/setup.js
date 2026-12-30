@@ -29,9 +29,8 @@ const I18N = {
     modeTitle: "How should Navera integrate with Windows?",
     modeStandalone: "Standalone App",
     modeStandaloneDesc: "Install as a separate app alongside Windows File Explorer.",
-    modeShell: "Full Shell Replacement + Services",
-    modeShellDesc: "WinRust-style Winlogon Shell replacement & WSearch optimization with automatic backup & restore.",
-    disableWSearch: "Pause Windows Search (WSearch) service to save RAM (restored on uninstall)",
+    modeExplorer: "Replace File Explorer (Win+E)",
+    modeExplorerDesc: "Open folders & Win+E in Navera via safe, reversible per-user HKCU override (keeps Windows taskbar & desktop).",
     startMenu: "Start Menu shortcut",
     desktop: "Desktop shortcut",
     autostart: "Start with Windows",
@@ -71,9 +70,8 @@ const I18N = {
     modeTitle: "نحوه نصب و ادغام Navera با ویندوز",
     modeStandalone: "برنامه مجزا (Standalone)",
     modeStandaloneDesc: "نصب به‌عنوان یک برنامه جداگانه در کنار فایل اکسپلورر ویندوز.",
-    modeShell: "جایگزینی کامل Shell و سرویس‌ها (سبک WinRust)",
-    modeShellDesc: "تنظیم به‌عنوان Shell کاربر در Winlogon و بهینه‌سازی سرویس WSearch با بکاپ و بازگردانی خودکار.",
-    disableWSearch: "توقف سرویس Windows Search (WSearch) برای کاهش مصرف رم (هنگام حذف برمی‌گردد)",
+    modeExplorer: "جایگزینی فایل اکسپلورر ویندوز (Win+E)",
+    modeExplorerDesc: "باز شدن پوشه‌ها و کلید Win+E در Navera با تنظیم ایمن و بازگشت‌پذیر HKCU (بدون حذف تسکبار و دسکتاپ).",
     startMenu: "میانبر منوی استارت",
     desktop: "میانبر دسکتاپ",
     autostart: "اجرا همراه با ویندوز",
@@ -106,8 +104,7 @@ function setLang(l) {
 
 function syncModeCards() {
   $("modeStandaloneCard").classList.toggle("active", installMode === "standalone");
-  $("modeShellCard").classList.toggle("active", installMode === "full_shell");
-  $("wsearchRow").classList.toggle("hidden", installMode !== "full_shell");
+  $("modeExplorerCard").classList.toggle("active", installMode === "replace_explorer");
 }
 
 function setProgress(pct, step) {
@@ -128,9 +125,8 @@ function render() {
   $("lblModeTitle").textContent = s.modeTitle;
   $("lblModeStandalone").textContent = s.modeStandalone;
   $("lblModeStandaloneDesc").textContent = s.modeStandaloneDesc;
-  $("lblModeShell").textContent = s.modeShell;
-  $("lblModeShellDesc").textContent = s.modeShellDesc;
-  $("lblDisableWSearch").textContent = s.disableWSearch;
+  $("lblModeExplorer").textContent = s.modeExplorer;
+  $("lblModeExplorerDesc").textContent = s.modeExplorerDesc;
   $("lblStartMenu").textContent = s.startMenu;
   $("lblDesktop").textContent = s.desktop;
   $("lblAutostart").textContent = s.autostart;
@@ -215,12 +211,12 @@ async function startInstall(isUpdate) {
   render();
   try {
     await invoke("start_install", {
-      installDir: $("inputDir").value || ctx.install_dir,
-      startMenuShortcut: $("chkStartMenu").checked,
-      desktopShortcut: $("chkDesktop").checked,
-      autostart: $("chkAutostart").checked,
-      installMode,
-      disableWsearch: installMode === "full_shell" && $("chkDisableWSearch").checked,
+      installDir: isUpdate ? ctx.install_dir : ($("inputDir").value || ctx.install_dir),
+      startMenuShortcut: isUpdate ? ctx.default_start_menu : $("chkStartMenu").checked,
+      desktopShortcut: isUpdate ? ctx.default_desktop : $("chkDesktop").checked,
+      autostart: isUpdate ? ctx.default_autostart : $("chkAutostart").checked,
+      installMode: isUpdate ? (ctx.current_install_mode || "standalone") : installMode,
+      disableWsearch: isUpdate ? !!ctx.current_wsearch_disabled : false,
       launchAfter: isUpdate ? true : $("chkLaunch").checked,
     });
     phase = "done";
@@ -280,11 +276,11 @@ async function boot() {
   });
 
   ctx = await invoke("get_setup_context");
-  installMode = ctx.current_install_mode === "full_shell" ? "full_shell" : "standalone";
+  installMode = ctx.current_install_mode === "replace_explorer" ? "replace_explorer" : "standalone";
   const activeRadio = document.querySelector(`input[name="installMode"][value="${installMode}"]`);
   if (activeRadio) activeRadio.checked = true;
-  if ($("chkDisableWSearch")) $("chkDisableWSearch").checked = !!ctx.current_wsearch_disabled;
   $("inputDir").value = ctx.install_dir;
+  $("chkStartMenu").checked = ctx.default_start_menu;
   $("chkDesktop").checked = ctx.default_desktop;
   $("chkAutostart").checked = ctx.default_autostart;
   setLang(lang);

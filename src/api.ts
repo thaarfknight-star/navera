@@ -35,7 +35,7 @@ export const DEFAULT_CONFIG: NaveraConfig = {
   replaceExplorer: false,
   ntfsMftIndex: true,
   quietMinimized: true,
-  liquid: { radius: 28, frost: 0, blur: 0, refraction: 14, bezel: 50 },
+  liquid: { radius: 22, frost: 35, blur: 18, refraction: 14, bezel: 45 },
   carbon: { radius: 18, frost: 86, blur: 20, refraction: 0, bezel: 25 },
   light: { radius: 18, frost: 88, blur: 20, refraction: 0, bezel: 22 },
 };
@@ -75,8 +75,8 @@ const DEMO_DIRS: Record<string, DirListing> = {
     path: 'D:\\',
     parent: null,
     items: [
-      { id: 'd1', name: 'Navera', path: 'C:\\', isDir: true, ext: '', fileType: 'Folder', sizeBytes: 0, modifiedEpoch: 1767000000, isHidden: false },
-      { id: 'd2', name: 'Nodera', path: 'C:\\', isDir: true, ext: '', fileType: 'Folder', sizeBytes: 0, modifiedEpoch: 1767000000, isHidden: false },
+      { id: 'd1', name: 'Navera', path: 'D:\\Navera', isDir: true, ext: '', fileType: 'Folder', sizeBytes: 0, modifiedEpoch: 1767000000, isHidden: false },
+      { id: 'd2', name: 'Nodera', path: 'D:\\Nodera', isDir: true, ext: '', fileType: 'Folder', sizeBytes: 0, modifiedEpoch: 1767000000, isHidden: false },
     ],
   },
 };
@@ -128,8 +128,8 @@ export async function moveItem(src: string, dstDir: string): Promise<string> {
   return `${dstDir}\\moved`;
 }
 
-export async function undoLast(): Promise<string> {
-  if (isTauri()) return tauriInvoke<string>('cmd_undo_last');
+export async function undoLast(force = false): Promise<string> {
+  if (isTauri()) return tauriInvoke<string>('cmd_undo_last', { force });
   return 'Nothing to undo in browser demo mode';
 }
 
@@ -194,14 +194,23 @@ export async function onLauncherShown(cb: () => void): Promise<UnlistenFn> {
   return () => {};
 }
 
+export async function onThemeChanged(cb: (cfg: NaveraConfig) => void): Promise<UnlistenFn> {
+  if (window.__TAURI__?.event?.listen) {
+    return window.__TAURI__.event.listen<NaveraConfig>('navera-theme-changed', (ev) => {
+      cb(ev.payload);
+    });
+  }
+  return () => {};
+}
+
 export async function indexAllDrives(): Promise<IndexStats> {
   if (isTauri()) return tauriInvoke<IndexStats>('cmd_index_all_drives');
-  return { totalIndexed: 4, source: 'walk-fallback', volumes: ['C:', 'D:'], lastElapsedMs: 1.2 };
+  return { totalIndexed: 4, source: 'walk-fallback', isComplete: true, statusNote: 'Demo index', volumes: ['C:', 'D:'], lastElapsedMs: 1.2 };
 }
 
 export async function getIndexStats(): Promise<IndexStats> {
   if (isTauri()) return tauriInvoke<IndexStats>('cmd_index_stats');
-  return { totalIndexed: 4, source: 'walk-fallback', volumes: ['C:', 'D:'], lastElapsedMs: 1.2 };
+  return { totalIndexed: 4, source: 'walk-fallback', isComplete: true, statusNote: 'Demo index', volumes: ['C:', 'D:'], lastElapsedMs: 1.2 };
 }
 
 export async function toggleLauncher(): Promise<void> {
@@ -243,6 +252,8 @@ export async function checkUpdates(): Promise<UpdateInfo> {
     updateAvailable: false,
     releaseUrl: 'https://github.com/thaarfknight-star/navera/releases',
     setupDownloadUrl: null,
+    checksumsUrl: null,
+    signatureUrl: null,
     changelog: 'You are running the latest version of Navera.',
   };
 }
@@ -288,6 +299,11 @@ export async function hideBar(): Promise<void> {
   if (isTauri()) return tauriInvoke<void>('cmd_hide_bar');
 }
 
+export async function isBarOpen(): Promise<boolean> {
+  if (isTauri()) return tauriInvoke<boolean>('cmd_is_bar_open');
+  return false;
+}
+
 export async function focusMain(): Promise<void> {
   if (isTauri()) return tauriInvoke<void>('cmd_focus_main');
 }
@@ -304,26 +320,6 @@ export async function getShellStatus(): Promise<ShellReplacementStatus> {
   };
 }
 
-export async function enableShellReplacement(
-  disableWsearch: boolean,
-  stopExplorerNow: boolean
-): Promise<ShellReplacementStatus> {
-  if (isTauri()) {
-    return tauriInvoke<ShellReplacementStatus>('cmd_enable_shell_replacement', {
-      disableWsearch,
-      stopExplorerNow,
-    });
-  }
-  return {
-    shellReplaced: true,
-    wsearchDisabled: disableWsearch,
-    autostartEnabled: true,
-    explorerRunning: !stopExplorerNow,
-    backupExists: true,
-    statusNote: 'Navera Shell configured (demo).',
-  };
-}
-
 export async function restoreWindowsShell(): Promise<ShellReplacementStatus> {
   if (isTauri()) return tauriInvoke<ShellReplacementStatus>('cmd_restore_windows_shell');
   return {
@@ -336,12 +332,22 @@ export async function restoreWindowsShell(): Promise<ShellReplacementStatus> {
   };
 }
 
-export async function trimMemory(): Promise<boolean> {
-  if (isTauri()) return tauriInvoke<boolean>('cmd_trim_memory');
-  return true;
+export async function downloadAndRunUpdate(
+  url: string,
+  checksumsUrl: string | null = null,
+  signatureUrl: string | null = null
+): Promise<void> {
+  if (isTauri()) {
+    return tauriInvoke<void>('cmd_download_and_run_update', {
+      url,
+      checksumsUrl,
+      signatureUrl,
+    });
+  }
+  window.open(url, '_blank');
 }
 
-export async function downloadAndRunUpdate(url: string): Promise<void> {
-  if (isTauri()) return tauriInvoke<void>('cmd_download_and_run_update', { url });
-  window.open(url, '_blank');
+export async function getHotkeyStatus(): Promise<string> {
+  if (isTauri()) return tauriInvoke<string>('cmd_get_hotkey_status');
+  return 'Alt+Space';
 }

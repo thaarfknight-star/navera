@@ -4,9 +4,19 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const CURRENT_VERSION = '0.1.1';
+export const CURRENT_VERSION = '0.2.0';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '0.2.0',
+    date: '2026-12-30',
+    highlights: [
+      'Data Safety & Protection: manifest-only uninstall (install-manifest.json), no-overwrite rename/create/ZIP, Recycle Bin Undo with confirmation, recursion guard, symlink-safe Copy/Move, removed dangerous Full Shell mode, update settings preservation, and pure-Rust verified updater (SHA-256 + optional minisign).',
+      'Core Functionality: fixed image preview data URI, Windows HTML5 Drag & Drop, async window commands, uncapped MFT/walk search with top-k & debounce, System Tray + configurable hotkey fallback, Known Folders API, real drive labels, and atomic navigation.',
+      'UI/UX & Accessibility: native Windows Acrylic/Mica vibrancy + readable Liquid Glass scrim, multi-select & keyboard navigation, inline New Folder rename, bidirectional Dual-Pane, collapsible Sidebar, EN/FA RTL toggle, and dynamic installer size.',
+      'Architecture & Performance: modular frontend components with VirtualizedFileList for 50k+ file folders, strict CSP, path validation, constant-memory streaming ZIP, Vite 6 (0 npm audit vulnerabilities), and locked Cargo.lock builds.',
+    ],
+  },
   {
     version: '0.1.1',
     date: '2026-12-30',
