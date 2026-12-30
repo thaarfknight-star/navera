@@ -213,12 +213,13 @@ impl MftIndex {
     pub fn index_directory(&mut self, root: &Path, max_entries: usize) -> usize {
         let start = Instant::now();
         let mut added = 0usize;
+        let excludes = self.excludes.clone();
         let walker = WalkDir::new(root)
             .max_depth(5)
             .into_iter()
-            .filter_entry(|e| {
+            .filter_entry(move |e| {
                 let name = e.file_name().to_string_lossy();
-                !self.excludes.iter().any(|ex| ex.eq_ignore_ascii_case(&name))
+                !excludes.iter().any(|ex| ex.eq_ignore_ascii_case(&name))
             });
 
         for entry in walker.flatten() {
