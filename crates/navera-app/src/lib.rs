@@ -1,6 +1,6 @@
 mod custom_updater;
 
-use custom_updater::{check_github_release, UpdateInfo};
+use custom_updater::{check_github_release, download_and_launch_update, UpdateInfo};
 use navera_fs::{
     compress_to_zip, copy_item, create_folder, delete_to_trash, get_special_folders,
     list_directory, list_drives, move_item, read_preview, rename_item, DirListing, DriveInfo,
@@ -8,14 +8,17 @@ use navera_fs::{
 };
 use navera_mft::{IndexStats, MftIndex, SearchResponse};
 use navera_win32::{
-    get_integration_status, load_config, open_in_terminal, open_native, parse_initial_dir_arg,
-    save_config, set_context_menu_enabled, set_default_explorer_enabled, show_properties,
-    start_global_alt_space_listener, NaveraConfig, WindowsIntegrationStatus,
+    enable_shell_replacement, get_integration_status, get_shell_status, load_config,
+    open_in_terminal, open_native, parse_initial_dir_arg, restore_windows_shell, save_config,
+    set_context_menu_enabled, set_default_explorer_enabled, show_properties,
+    start_global_alt_space_listener, trim_working_set, NaveraConfig, ShellReplacementStatus,
+    WindowsIntegrationStatus,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, State, Window};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
 
 struct AppState {
     index: Arc<Mutex<MftIndex>>,
@@ -24,18 +27,60 @@ struct AppState {
     initial_path: Option<String>,
 }
 
+/// Lazy-creates the Alt+Space Quick Launcher on demand and destroys it when dismissed
+/// so idle RAM never pays for an unused WebView2 instance.
 fn toggle_launcher_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("launcher") {
-        let visible = win.is_visible().unwrap_or(false);
-        if visible {
-            let _ = win.hide();
-        } else {
-            let _ = win.center();
-            let _ = win.show();
-            let _ = win.set_focus();
-            let _ = app.emit("navera-launcher-shown", ());
-        }
+        let _ = win.close();
+        let _ = trim_working_set();
+        return;
     }
+    if let Ok(win) = WebviewWindowBuilder::new(
+        app,
+        "launcher",
+        WebviewUrl::App("index.html#launcher".into()),
+    )
+    .title("Navera Quick Search")
+    .inner_size(680.0, 480.0)
+    .decorations(false)
+    .shadow(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .center()
+    .build()
+    {
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = app.emit("navera-launcher-shown", ());
+    }
+}
+
+/// Lazy-creates the optional Navera Bar and destroys it when disabled to keep RAM minimal.
+fn open_bar_window(app: &AppHandle) -> bool {
+    if app.get_webview_window("bar").is_some() {
+        return true;
+    }
+    if let Ok(win) = WebviewWindowBuilder::new(
+        app,
+        "bar",
+        WebviewUrl::App("index.html#bar".into()),
+    )
+    .title("Navera Bar")
+    .inner_size(720.0, 48.0)
+    .position(320.0, 10.0)
+    .decorations(false)
+    .shadow(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .build()
+    {
+        let _ = win.show();
+        let _ = app.emit("navera-bar-shown", ());
+        return true;
+    }
+    false
 }
 
 fn collect_drive_letters() -> Vec<char> {
@@ -64,6 +109,30 @@ fn cmd_set_context_menu(enabled: bool) -> Result<WindowsIntegrationStatus, Strin
 #[tauri::command]
 fn cmd_set_default_explorer(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
     set_default_explorer_enabled(enabled)
+}
+
+#[tauri::command]
+fn cmd_get_shell_status() -> ShellReplacementStatus {
+    get_shell_status()
+}
+
+#[tauri::command]
+fn cmd_enable_shell_replacement(
+    disable_wsearch: bool,
+    stop_explorer_now: bool,
+) -> Result<ShellReplacementStatus, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    enable_shell_replacement(&exe, disable_wsearch, stop_explorer_now)
+}
+
+#[tauri::command]
+fn cmd_restore_windows_shell() -> Result<ShellReplacementStatus, String> {
+    restore_windows_shell()
+}
+
+#[tauri::command]
+fn cmd_trim_memory() -> bool {
+    trim_working_set()
 }
 
 #[tauri::command]
@@ -202,7 +271,10 @@ fn cmd_watch_dir(app: AppHandle, state: State<'_, AppState>, path: String) -> Re
 #[tauri::command]
 fn cmd_index_root(state: State<'_, AppState>, root: String) -> Result<usize, String> {
     let mut idx = state.index.lock().map_err(|e| e.to_string())?;
-    Ok(idx.index_directory(Path::new(&root), 25_000))
+    let n = idx.index_directory(Path::new(&root), 25_000);
+    idx.shrink_to_fit();
+    let _ = trim_working_set();
+    Ok(n)
 }
 
 #[tauri::command]
@@ -212,9 +284,12 @@ fn cmd_index_all_drives(state: State<'_, AppState>) -> Result<IndexStats, String
     if letters.is_empty() {
         idx.clear();
         idx.index_directory(Path::new("/"), 20_000);
+        idx.shrink_to_fit();
         return Ok(idx.stats());
     }
-    Ok(idx.index_all_drives(&letters, 150_000))
+    let stats = idx.index_all_drives(&letters, 60_000);
+    let _ = trim_working_set();
+    Ok(stats)
 }
 
 #[tauri::command]
@@ -237,29 +312,26 @@ fn cmd_toggle_launcher(app: AppHandle) {
 #[tauri::command]
 fn cmd_hide_launcher(app: AppHandle) {
     if let Some(win) = app.get_webview_window("launcher") {
-        let _ = win.hide();
+        let _ = win.close();
+        let _ = trim_working_set();
     }
 }
 
 #[tauri::command]
 fn cmd_toggle_bar(app: AppHandle) -> bool {
     if let Some(win) = app.get_webview_window("bar") {
-        let visible = win.is_visible().unwrap_or(false);
-        if visible {
-            let _ = win.hide();
-            return false;
-        }
-        let _ = win.show();
-        let _ = app.emit("navera-bar-shown", ());
-        return true;
+        let _ = win.close();
+        let _ = trim_working_set();
+        return false;
     }
-    false
+    open_bar_window(&app)
 }
 
 #[tauri::command]
 fn cmd_hide_bar(app: AppHandle) {
     if let Some(win) = app.get_webview_window("bar") {
-        let _ = win.hide();
+        let _ = win.close();
+        let _ = trim_working_set();
     }
 }
 
@@ -275,7 +347,7 @@ fn cmd_focus_main(app: AppHandle) {
 #[tauri::command]
 fn cmd_open_in_explorer(app: AppHandle, path: String) {
     if let Some(launcher) = app.get_webview_window("launcher") {
-        let _ = launcher.hide();
+        let _ = launcher.close();
     }
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.unminimize();
@@ -296,13 +368,24 @@ fn cmd_save_config(cfg: NaveraConfig) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn cmd_check_updates() -> Result<UpdateInfo, String> {
-    check_github_release()
+async fn cmd_check_updates() -> Result<UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(check_github_release)
+        .await
+        .map_err(|e| format!("Update check error: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_download_and_run_update(url: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || download_and_launch_update(&url))
+        .await
+        .map_err(|e| format!("Update download error: {e}"))?
 }
 
 #[tauri::command]
 fn cmd_win_minimize(window: Window) -> Result<(), String> {
-    window.minimize().map_err(|e| e.to_string())
+    let res = window.minimize().map_err(|e| e.to_string());
+    let _ = trim_working_set();
+    res
 }
 
 #[tauri::command]
@@ -322,7 +405,9 @@ fn cmd_win_close(window: Window) -> Result<(), String> {
 pub fn run() {
     let shared_index = Arc::new(Mutex::new(MftIndex::default()));
     let startup_index = Arc::clone(&shared_index);
-    let initial_path = parse_initial_dir_arg(std::env::args());
+    let args: Vec<String> = std::env::args().collect();
+    let shell_mode = args.iter().any(|a| a == "--shell");
+    let initial_path = parse_initial_dir_arg(args);
 
     tauri::Builder::default()
         .manage(AppState {
@@ -331,25 +416,38 @@ pub fn run() {
             watcher: Mutex::new(None),
             initial_path,
         })
+        .on_window_event(|_window, event| {
+            if let WindowEvent::Focused(false) = event {
+                let _ = trim_working_set();
+            }
+        })
         .setup(move |app| {
+            if shell_mode {
+                let _ = open_bar_window(app.handle());
+            }
+
             let hotkey_handle = app.handle().clone();
             start_global_alt_space_listener(move || {
                 toggle_launcher_window(&hotkey_handle);
             });
 
+            // Defer compact MFT indexing by 3s so window startup is instant & low-RAM
             let bg_handle = app.handle().clone();
             std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(3));
                 let letters = collect_drive_letters();
                 let mut temp = MftIndex::default();
                 if letters.is_empty() {
                     temp.index_directory(Path::new("/"), 15_000);
+                    temp.shrink_to_fit();
                 } else {
-                    temp.index_all_drives(&letters, 150_000);
+                    temp.index_all_drives(&letters, 40_000);
                 }
                 let stats = temp.stats();
                 if let Ok(mut guard) = startup_index.lock() {
                     *guard = temp;
                 }
+                let _ = trim_working_set();
                 let _ = bg_handle.emit("navera-index-ready", stats);
             });
 
@@ -360,6 +458,10 @@ pub fn run() {
             cmd_get_windows_integration,
             cmd_set_context_menu,
             cmd_set_default_explorer,
+            cmd_get_shell_status,
+            cmd_enable_shell_replacement,
+            cmd_restore_windows_shell,
+            cmd_trim_memory,
             cmd_get_special_folders,
             cmd_list_drives,
             cmd_list_dir,
@@ -388,6 +490,7 @@ pub fn run() {
             cmd_load_config,
             cmd_save_config,
             cmd_check_updates,
+            cmd_download_and_run_update,
             cmd_win_minimize,
             cmd_win_toggle_maximize,
             cmd_win_close

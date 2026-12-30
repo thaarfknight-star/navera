@@ -2,12 +2,22 @@ use crate::payload::extract_embedded;
 use crate::process::stop_running_navera;
 use crate::registry::{
     register_explorer_integration, register_uninstall_entry, remove_explorer_integration,
-    remove_uninstall_entry,
+    remove_uninstall_entry, set_autostart_entry,
 };
 use crate::shortcuts::{create_shortcuts, remove_shortcuts};
+use navera_win32::{enable_shell_replacement, restore_windows_shell};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallMode {
+    #[default]
+    Standalone,
+    ReplaceExplorer,
+    FullShell,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,7 +26,11 @@ pub struct InstallOptions {
     pub create_desktop_shortcut: bool,
     pub create_start_menu_shortcut: bool,
     #[serde(default)]
-    pub replace_file_explorer: bool,
+    pub autostart: bool,
+    #[serde(default)]
+    pub install_mode: InstallMode,
+    #[serde(default)]
+    pub disable_wsearch: bool,
     pub launch_after_install: bool,
 }
 
@@ -57,19 +71,19 @@ pub fn run_install(
     let _ = stop_running_navera();
 
     on_progress(ProgressEvent {
-        percent: 25,
+        percent: 22,
         step: "Extracting & verifying signed payload...".into(),
     });
     let manifest = extract_embedded(self_exe, &dest, |name, idx, total| {
-        let pct = 25 + ((idx * 45) / total.max(1)) as u8;
+        let pct = 22 + ((idx * 48) / total.max(1)) as u8;
         on_progress(ProgressEvent {
-            percent: pct.min(72),
+            percent: pct.min(70),
             step: format!("Installing {name} ({idx}/{total})..."),
         });
     })?;
 
     on_progress(ProgressEvent {
-        percent: 78,
+        percent: 76,
         step: "Installing Navera Uninstaller...".into(),
     });
     let uninstaller_dest = dest.join("navera-uninstall.exe");
@@ -78,25 +92,46 @@ pub fn run_install(
     }
 
     on_progress(ProgressEvent {
-        percent: 84,
+        percent: 82,
         step: "Registering Windows Apps & Features entry...".into(),
     });
-    let total_kb: u32 = (manifest.entries.iter().map(|e| e.raw_len).sum::<u64>() / 1024).max(1024) as u32;
+    let total_kb: u32 =
+        (manifest.entries.iter().map(|e| e.raw_len).sum::<u64>() / 1024).max(1024) as u32;
     register_uninstall_entry(&dest, &manifest.version, total_kb)?;
 
-    on_progress(ProgressEvent {
-        percent: 90,
-        step: if opts.replace_file_explorer {
-            "Setting Navera as default File Explorer (reversible HKCU)...".into()
-        } else {
-            "Configuring standalone app & shell context menu...".into()
-        },
-    });
     let app_exe = dest.join("navera-app.exe");
-    register_explorer_integration(&app_exe, opts.replace_file_explorer)?;
+    match opts.install_mode {
+        InstallMode::Standalone => {
+            on_progress(ProgressEvent {
+                percent: 88,
+                step: "Configuring standalone app & shell context menu...".into(),
+            });
+            let _ = restore_windows_shell();
+            register_explorer_integration(&app_exe, false)?;
+            set_autostart_entry(&app_exe, opts.autostart, false);
+        }
+        InstallMode::ReplaceExplorer => {
+            on_progress(ProgressEvent {
+                percent: 88,
+                step: "Setting Navera as default File Explorer (Win+E, reversible)...".into(),
+            });
+            let _ = restore_windows_shell();
+            register_explorer_integration(&app_exe, true)?;
+            set_autostart_entry(&app_exe, opts.autostart, false);
+        }
+        InstallMode::FullShell => {
+            on_progress(ProgressEvent {
+                percent: 88,
+                step: "Backing up Windows Shell & configuring Navera Shell + services...".into(),
+            });
+            register_explorer_integration(&app_exe, true)?;
+            let _ = enable_shell_replacement(&app_exe, opts.disable_wsearch, false);
+            set_autostart_entry(&app_exe, true, true);
+        }
+    }
 
     on_progress(ProgressEvent {
-        percent: 95,
+        percent: 94,
         step: "Creating shortcuts...".into(),
     });
     create_shortcuts(
@@ -106,7 +141,11 @@ pub fn run_install(
     )?;
 
     if opts.launch_after_install && app_exe.exists() {
-        let _ = std::process::Command::new(&app_exe).spawn();
+        let mut cmd = std::process::Command::new(&app_exe);
+        if opts.install_mode == InstallMode::FullShell {
+            cmd.arg("--shell");
+        }
+        let _ = cmd.spawn();
     }
 
     on_progress(ProgressEvent {
@@ -128,9 +167,10 @@ pub fn run_uninstall(
     let _ = stop_running_navera();
 
     on_progress(ProgressEvent {
-        percent: 40,
-        step: "Restoring default Windows File Explorer & removing shortcuts...".into(),
+        percent: 38,
+        step: "Restoring Windows Shell, Explorer & services from backup...".into(),
     });
+    let _ = restore_windows_shell();
     remove_explorer_integration();
     let _ = remove_shortcuts();
     let _ = remove_uninstall_entry();
@@ -153,20 +193,18 @@ pub fn run_uninstall(
     if dest.exists() {
         for entry in fs::read_dir(&dest).into_iter().flatten().flatten() {
             let p = entry.path();
-            if p.file_name().map(|n| n == "navera-uninstall.exe").unwrap_or(false) {
-                continue;
-            }
             if p.is_dir() {
                 let _ = fs::remove_dir_all(&p);
             } else {
                 let _ = fs::remove_file(&p);
             }
         }
+        let _ = fs::remove_dir(&dest);
     }
 
     on_progress(ProgressEvent {
         percent: 100,
-        step: "Navera uninstalled cleanly.".into(),
+        step: "Navera uninstalled cleanly and Windows Shell restored.".into(),
     });
     Ok(())
 }

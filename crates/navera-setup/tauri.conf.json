@@ -10,15 +10,20 @@
     "withGlobalTauri": true,
     "windows": [
       {
+        "label": "main",
         "title": "Navera Setup",
-        "width": 580,
-        "height": 560,
+        "width": 990,
+        "height": 770,
         "resizable": false,
         "decorations": false,
-        "transparent": true,
-        "center": true
+        "shadow": true,
+        "center": true,
+        "backgroundColor": "#0B0E16"
       }
-    ]
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'"
+    }
   },
   "bundle": {
     "active": false,
@@ -26,6 +31,11 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    }
   }
 }

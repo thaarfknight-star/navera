@@ -45,6 +45,9 @@ import {
   createFolder,
   DEFAULT_CONFIG,
   deleteToTrash,
+  downloadAndRunUpdate,
+  enableShellReplacement,
+  getShellStatus,
   getIndexStats,
   getInitialPath,
   getSpecialFolders,
@@ -61,12 +64,14 @@ import {
   openTerminal,
   readPreview,
   renameItem,
+  restoreWindowsShell,
   saveConfig,
   searchIndex,
   setContextMenuEnabled,
   setDefaultExplorerEnabled,
   showProperties,
   toggleBar,
+  trimMemory,
   undoLast,
   watchDir,
   winClose,
@@ -90,6 +95,7 @@ import type {
   ThemeName,
   UpdateInfo,
   ViewMode,
+  ShellReplacementStatus,
   WindowsIntegrationStatus,
 } from './types';
 
@@ -185,6 +191,14 @@ export default function App() {
   });
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
   const [barVisible, setBarVisible] = useState(false);
+  const [shellStatus, setShellStatus] = useState<ShellReplacementStatus>({
+    shellReplaced: false,
+    wsearchDisabled: false,
+    autostartEnabled: false,
+    explorerRunning: true,
+    backupExists: false,
+    statusNote: 'Standard Windows Explorer shell is active.',
+  });
 
   const toastTimer = useRef<number | null>(null);
   const refreshTimer = useRef<number | null>(null);
@@ -274,6 +288,7 @@ export default function App() {
     getSpecialFolders().then(setSpecialFolders).catch(() => {});
     getIndexStats().then(setIndexStats).catch(() => {});
     getWindowsIntegration().then(setWinIntegration).catch(() => {});
+    getShellStatus().then(setShellStatus).catch(() => {});
     Promise.all([listDrives(), getInitialPath()]).then(([d, cliPath]) => {
       setDrives(d);
       const start = cliPath || d[0]?.path || 'C:\\';
@@ -1350,6 +1365,57 @@ export default function App() {
                   }}
                 />
               </label>
+              <div className="p-2.5 rounded-xl space-y-2" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-medium">Full Shell &amp; Services</div>
+                    <div className="text-[10.5px] opacity-65">Winlogon Shell + WSearch optimization</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={shellStatus.shellReplaced}
+                    onChange={async (e) => {
+                      try {
+                        const next = e.target.checked
+                          ? await enableShellReplacement(true, false)
+                          : await restoreWindowsShell();
+                        setShellStatus(next);
+                        notify(next.statusNote);
+                      } catch (err) {
+                        notify(String(err));
+                      }
+                    }}
+                  />
+                </div>
+                <div className="text-[10px] opacity-65 leading-snug">{shellStatus.statusNote}</div>
+                <div className="flex gap-1.5 pt-1">
+                  <button
+                    onClick={async () => {
+                      try {
+                        const next = await restoreWindowsShell();
+                        setShellStatus(next);
+                        notify('Restored default Windows Shell & Explorer');
+                      } catch (err) {
+                        notify(String(err));
+                      }
+                    }}
+                    className="flex-1 px-2 py-1 rounded-lg text-[10.5px] font-medium hover:bg-white/10"
+                    style={{ border: '1px solid var(--border)' }}
+                  >
+                    Restore Shell
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await trimMemory();
+                      notify('Working set RAM trimmed');
+                    }}
+                    className="flex-1 px-2 py-1 rounded-lg text-[10.5px] font-medium hover:bg-white/10"
+                    style={{ border: '1px solid var(--border)' }}
+                  >
+                    Trim RAM
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1437,9 +1503,20 @@ export default function App() {
             <div className="flex justify-end gap-2">
               <button onClick={() => setUpdateInfo(null)} className="px-3 py-1.5 rounded-lg text-xs" style={{ background: 'var(--surface)' }}>Close</button>
               {updateInfo.updateAvailable && updateInfo.setupDownloadUrl && (
-                <a href={updateInfo.setupDownloadUrl} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-lg text-xs font-medium text-white" style={{ background: 'var(--accent)' }}>
+                <button
+                  onClick={async () => {
+                    try {
+                      notify('Downloading Navera Setup...');
+                      await downloadAndRunUpdate(updateInfo.setupDownloadUrl!);
+                    } catch (err) {
+                      notify(String(err));
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-white"
+                  style={{ background: 'var(--accent)' }}
+                >
                   Download &amp; Install
-                </a>
+                </button>
               )}
             </div>
           </div>

@@ -106,3 +106,12 @@ export interface WindowsIntegrationStatus {
   defaultExplorerEnabled: boolean;
   exePath: string;
 }
+
+export interface ShellReplacementStatus {
+  shellReplaced: boolean;
+  wsearchDisabled: boolean;
+  autostartEnabled: boolean;
+  explorerRunning: boolean;
+  backupExists: boolean;
+  statusNote: string;
+}
