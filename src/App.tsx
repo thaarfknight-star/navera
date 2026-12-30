@@ -579,17 +579,7 @@ export default function App() {
     ) : null;
 
   return (
-    <div className="h-screen w-screen p-2 flex flex-col relative select-none" style={{ background: 'var(--bg-desktop)' }}>
-      {/* Liquid Glass SVG Refraction Filter */}
-      <svg width="0" height="0" style={{ position: 'absolute', pointerEvents: 'none' }} aria-hidden="true">
-        <defs>
-          <filter id="lg-filter" x="-10%" y="-10%" width="120%" height="120%" colorInterpolationFilters="sRGB">
-            <feTurbulence type="fractalNoise" baseFrequency="0.008 0.008" numOctaves={2} seed={7} result="noise" />
-            <feGaussianBlur in="noise" stdDeviation="2.5" result="smoothNoise" />
-            <feDisplacementMap id="lgDisplacement" in="SourceGraphic" in2="smoothNoise" scale={activePrefs.refraction} xChannelSelector="R" yChannelSelector="G" />
-          </filter>
-        </defs>
-      </svg>
+    <div className="h-screen w-screen p-2 flex flex-col relative select-none bg-transparent">
 
       {/* Main Navera Window */}
       <main className="win-shell flex-1 min-h-0 flex flex-col overflow-hidden">

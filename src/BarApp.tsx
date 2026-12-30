@@ -29,10 +29,10 @@ function applySurfaceTheme(config: NaveraConfig) {
     frostBg = `rgba(255, 255, 255, ${+frostFrac.toFixed(3)})`;
   }
 
-  const backdrop =
-    p.refraction > 0
-      ? `blur(${p.blur}px) url(#lg-filter) blur(0px) saturate(1.5) brightness(1.1)`
-      : `blur(${p.blur}px) saturate(1.4) brightness(1.04)`;
+  const sat = (1.35 + (p.refraction / 40) * 0.55).toFixed(2);
+  const bri = (1.03 + (p.refraction / 40) * 0.12).toFixed(2);
+  const effBlur = p.blur > 0 ? p.blur : p.refraction > 0 ? Math.max(6, Math.round(p.refraction * 0.5)) : 0;
+  const backdrop = `blur(${effBlur}px) saturate(${sat}) brightness(${bri})`;
   const webkitBackdrop = `blur(${Math.max(p.blur, p.refraction > 0 ? 8 : p.blur)}px) saturate(1.8) brightness(1.15) contrast(1.05)`;
 
   const rimPx = +(bezelFrac * 3).toFixed(2);

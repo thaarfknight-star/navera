@@ -42,6 +42,7 @@ fn current_exe_string() -> String {
 #[cfg(windows)]
 mod win_impl {
     use super::{current_exe_string, WindowsIntegrationStatus};
+    use std::path::Path;
     use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
     use winreg::RegKey;
 
@@ -68,10 +69,13 @@ mod win_impl {
         }
     }
 
-    pub fn set_context_menu(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
+    pub fn set_context_menu_for_exe(
+        exe_path: &Path,
+        enabled: bool,
+    ) -> Result<WindowsIntegrationStatus, String> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         if enabled {
-            let exe = current_exe_string();
+            let exe = exe_path.to_string_lossy().to_string();
             let targets = [
                 (CTX_DIR_KEY, format!(r#""{exe}" "%1""#)),
                 (CTX_BG_KEY, format!(r#""{exe}" "%V""#)),
@@ -100,10 +104,13 @@ mod win_impl {
 
     /// Reversible HKCU-only default Folder/Win+E handler.
     /// Never touches HKLM; backs up any existing HKCU override and restores cleanly when disabled.
-    pub fn set_default_explorer(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
+    pub fn set_default_explorer_for_exe(
+        exe_path: &Path,
+        enabled: bool,
+    ) -> Result<WindowsIntegrationStatus, String> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         if enabled {
-            let exe = current_exe_string();
+            let exe = exe_path.to_string_lossy().to_string();
             let (key, _) = hkcu
                 .create_subkey(DEFAULT_FOLDER_CMD_KEY)
                 .map_err(|e| format!("Failed to register default explorer override: {e}"))?;
@@ -153,34 +160,50 @@ pub fn get_integration_status() -> WindowsIntegrationStatus {
     }
 }
 
-pub fn set_context_menu_enabled(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
+pub fn set_context_menu_for_exe(
+    exe_path: &Path,
+    enabled: bool,
+) -> Result<WindowsIntegrationStatus, String> {
     #[cfg(windows)]
     {
-        win_impl::set_context_menu(enabled)
+        win_impl::set_context_menu_for_exe(exe_path, enabled)
     }
     #[cfg(not(windows))]
     {
         Ok(WindowsIntegrationStatus {
             context_menu_enabled: enabled,
             default_explorer_enabled: false,
-            exe_path: current_exe_string(),
+            exe_path: exe_path.to_string_lossy().to_string(),
         })
     }
 }
 
-pub fn set_default_explorer_enabled(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
+pub fn set_default_explorer_for_exe(
+    exe_path: &Path,
+    enabled: bool,
+) -> Result<WindowsIntegrationStatus, String> {
     #[cfg(windows)]
     {
-        win_impl::set_default_explorer(enabled)
+        win_impl::set_default_explorer_for_exe(exe_path, enabled)
     }
     #[cfg(not(windows))]
     {
         Ok(WindowsIntegrationStatus {
             context_menu_enabled: false,
             default_explorer_enabled: enabled,
-            exe_path: current_exe_string(),
+            exe_path: exe_path.to_string_lossy().to_string(),
         })
     }
+}
+
+pub fn set_context_menu_enabled(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("navera-app.exe"));
+    set_context_menu_for_exe(&exe, enabled)
+}
+
+pub fn set_default_explorer_enabled(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("navera-app.exe"));
+    set_default_explorer_for_exe(&exe, enabled)
 }
 
 pub fn uninstall_all_integrations() {

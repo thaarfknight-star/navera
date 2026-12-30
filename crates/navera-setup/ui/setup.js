@@ -280,6 +280,10 @@ async function boot() {
   });
 
   ctx = await invoke("get_setup_context");
+  installMode = ctx.current_install_mode === "full_shell" ? "full_shell" : "standalone";
+  const activeRadio = document.querySelector(`input[name="installMode"][value="${installMode}"]`);
+  if (activeRadio) activeRadio.checked = true;
+  if ($("chkDisableWSearch")) $("chkDisableWSearch").checked = !!ctx.current_wsearch_disabled;
   $("inputDir").value = ctx.install_dir;
   $("chkDesktop").checked = ctx.default_desktop;
   $("chkAutostart").checked = ctx.default_autostart;

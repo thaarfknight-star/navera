@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1] - 2026-12-30
+
+### Fixed
+- **This PC / Folder Handler Bug**: Fixed `enable_shell_replacement` calling `set_default_explorer_enabled(true)` with `current_exe()` during installation (which registered the installer executable instead of `navera-app.exe`). Shell replacement now explicitly passes `app_exe`, and updating from `0.1.0` to `0.1.1` automatically preserves Full Shell mode and repairs the registry entry.
+- **True Transparent Liquid Glass**: Enabled `transparent: true` on the main, launcher, and bar windows and removed the opaque `--bg-desktop` gradient so Liquid Glass renders with zero solid background.
+- **Consistent Glass Performance**: Replaced remaining `backdrop-filter: url(#lg-filter)` calls in `BarApp` and `LauncherApp` with GPU-accelerated `blur / saturate / brightness`.
+
 ## [0.1.0] - 2026-12-30
 
 ### Initial Release

@@ -21,6 +21,8 @@ struct SetupContext {
     free_bytes: u64,
     default_desktop: bool,
     default_autostart: bool,
+    current_install_mode: InstallMode,
+    current_wsearch_disabled: bool,
     arch: String,
 }
 
@@ -47,6 +49,12 @@ fn build_context() -> SetupContext {
 
     let required_bytes = 12 * 1024 * 1024;
     let free_bytes = free_disk_space_bytes(&install_dir);
+    let shell_st = navera_win32::get_shell_status();
+    let current_install_mode = if shell_st.shell_replaced {
+        InstallMode::FullShell
+    } else {
+        InstallMode::Standalone
+    };
 
     SetupContext {
         app_name: "Navera".into(),
@@ -58,6 +66,8 @@ fn build_context() -> SetupContext {
         free_bytes,
         default_desktop: !cli.no_desktop,
         default_autostart: !cli.no_autostart,
+        current_install_mode,
+        current_wsearch_disabled: shell_st.wsearch_disabled,
         arch: std::env::consts::ARCH.to_string(),
     }
 }
