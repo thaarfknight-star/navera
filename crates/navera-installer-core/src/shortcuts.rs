@@ -81,3 +81,49 @@ pub fn remove_shortcuts() -> Result<(), String> {
         Ok(())
     }
 }
+
+
+pub fn desktop_shortcut_exists() -> bool {
+    #[cfg(windows)]
+    {
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let p = std::path::PathBuf::from(&profile).join("Desktop").join("Navera.lnk");
+            if p.exists() {
+                return true;
+            }
+            let od = std::path::PathBuf::from(&profile)
+                .join("OneDrive")
+                .join("Desktop")
+                .join("Navera.lnk");
+            if od.exists() {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub fn start_menu_shortcut_exists() -> bool {
+    #[cfg(windows)]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let p = std::path::PathBuf::from(appdata)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs")
+                .join("Navera")
+                .join("Navera.lnk");
+            return p.exists();
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}

@@ -206,7 +206,8 @@ mod win_shell {
                 wsearch_was_running: wsearch_running,
                 shell_replaced_by_navera: true,
             };
-            let _ = save_shell_backup(&backup);
+            save_shell_backup(&backup)
+                .map_err(|e| format!("Aborting shell change: failed to save shell backup: {e}"))?;
         }
 
         // 2. Register per-user HKCU Winlogon Shell (safe per-user scope, never locks out system)
@@ -218,10 +219,7 @@ mod win_shell {
             .set_value("Shell", &shell_cmd)
             .map_err(|e| format!("Failed to set HKCU Shell: {e}"))?;
 
-        // 3. Register per-user sign-in autostart
-        if let Ok((run_key, _)) = hkcu.create_subkey(RUN_HKCU) {
-            let _ = run_key.set_value(RUN_VALUE_NAME, &shell_cmd);
-        }
+        // 3. Avoid duplicate launch via Run key when Winlogon Shell already launches Navera
 
         // 4. Enable Win+E / Folder override + "Open in Navera" context menu using app_exe (never installer exe!)
         let _ = set_context_menu_for_exe(app_exe, true);

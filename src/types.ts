@@ -92,6 +92,8 @@ export interface UpdateInfo {
   updateAvailable: boolean;
   releaseUrl: string;
   setupDownloadUrl: string | null;
+  checksumsUrl: string | null;
+  signatureUrl: string | null;
   changelog: string;
 }
 

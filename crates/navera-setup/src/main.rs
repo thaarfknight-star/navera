@@ -1,9 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use navera_installer_core::{
-    default_install_dir, detect_setup_mode, free_disk_space_bytes, parse_cli_args,
-    read_installed_version, run_install, run_uninstall, CliArgs, InstallMode, InstallOptions,
-    SetupMode, UninstallOptions,
+    default_install_dir, desktop_shortcut_exists, detect_setup_mode, free_disk_space_bytes,
+    is_autostart_enabled, parse_cli_args, read_installed_version, run_install, run_uninstall,
+    start_menu_shortcut_exists, CliArgs, InstallMode, InstallOptions, SetupMode, UninstallOptions,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -19,6 +19,7 @@ struct SetupContext {
     install_dir: String,
     required_bytes: u64,
     free_bytes: u64,
+    default_start_menu: bool,
     default_desktop: bool,
     default_autostart: bool,
     current_install_mode: InstallMode,
@@ -50,10 +51,30 @@ fn build_context() -> SetupContext {
     let required_bytes = 12 * 1024 * 1024;
     let free_bytes = free_disk_space_bytes(&install_dir);
     let shell_st = navera_win32::get_shell_status();
+    let integ_st = navera_win32::get_integration_status();
     let current_install_mode = if shell_st.shell_replaced {
         InstallMode::FullShell
+    } else if integ_st.default_explorer_enabled {
+        InstallMode::ReplaceExplorer
     } else {
         InstallMode::Standalone
+    };
+
+    let preserving_existing = matches!(mode, SetupMode::Update | SetupMode::Installed);
+    let default_start_menu = if preserving_existing {
+        start_menu_shortcut_exists()
+    } else {
+        true
+    };
+    let default_desktop = if preserving_existing {
+        desktop_shortcut_exists()
+    } else {
+        !cli.no_desktop
+    };
+    let default_autostart = if preserving_existing {
+        is_autostart_enabled()
+    } else {
+        false
     };
 
     SetupContext {
@@ -64,8 +85,9 @@ fn build_context() -> SetupContext {
         install_dir: install_dir.to_string_lossy().into_owned(),
         required_bytes,
         free_bytes,
-        default_desktop: !cli.no_desktop,
-        default_autostart: !cli.no_autostart,
+        default_start_menu,
+        default_desktop,
+        default_autostart,
         current_install_mode,
         current_wsearch_disabled: shell_st.wsearch_disabled,
         arch: std::env::consts::ARCH.to_string(),
@@ -205,15 +227,28 @@ fn main() {
                 |_| {},
             )
         } else {
+            let shell_st = navera_win32::get_shell_status();
+            let integ_st = navera_win32::get_integration_status();
+            let silent_mode = if cli.update {
+                if shell_st.shell_replaced {
+                    InstallMode::FullShell
+                } else if integ_st.default_explorer_enabled {
+                    InstallMode::ReplaceExplorer
+                } else {
+                    InstallMode::Standalone
+                }
+            } else {
+                InstallMode::Standalone
+            };
             run_install(
                 &current_exe_path(),
                 &InstallOptions {
                     install_dir: dir,
-                    create_desktop_shortcut: !cli.no_desktop,
-                    create_start_menu_shortcut: true,
-                    autostart: !cli.no_autostart,
-                    install_mode: InstallMode::Standalone,
-                    disable_wsearch: false,
+                    create_desktop_shortcut: if cli.update { desktop_shortcut_exists() } else { !cli.no_desktop },
+                    create_start_menu_shortcut: if cli.update { start_menu_shortcut_exists() } else { true },
+                    autostart: if cli.update { is_autostart_enabled() } else { false },
+                    install_mode: silent_mode,
+                    disable_wsearch: if cli.update { shell_st.wsearch_disabled } else { false },
                     launch_after_install: cli.update,
                 },
                 |_| {},

@@ -37,6 +37,26 @@ pub fn read_installed_version() -> Option<(String, String)> {
     }
 }
 
+
+pub fn is_autostart_enabled() -> bool {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+        use winreg::RegKey;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey_with_flags(RUN_HKCU, KEY_READ) {
+            return key.get_value::<String, _>("Navera").is_ok()
+                || key.get_value::<String, _>("NaveraShell").is_ok();
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 pub fn set_autostart_entry(app_exe: &Path, enabled: bool, shell_mode: bool) {
     #[cfg(windows)]
     {

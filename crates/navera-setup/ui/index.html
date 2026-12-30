@@ -75,18 +75,12 @@
                     <div class="mode-desc" id="lblModeStandaloneDesc">Install as a separate app alongside Windows File Explorer.</div>
                   </div>
                 </label>
-                <label class="mode-card" id="modeShellCard">
-                  <input type="radio" name="installMode" value="full_shell" />
+                <label class="mode-card" id="modeExplorerCard">
+                  <input type="radio" name="installMode" value="replace_explorer" />
                   <div class="mode-text">
-                    <div class="mode-title" id="lblModeShell">Full Shell Replacement + Services</div>
-                    <div class="mode-desc" id="lblModeShellDesc">WinRust-style Winlogon Shell replacement &amp; WSearch optimization with automatic backup &amp; restore.</div>
+                    <div class="mode-title" id="lblModeExplorer">Replace File Explorer (Win+E)</div>
+                    <div class="mode-desc" id="lblModeExplorerDesc">Open folders &amp; Win+E in Navera via safe, reversible per-user HKCU override (keeps Windows taskbar &amp; desktop).</div>
                   </div>
-                </label>
-              </div>
-              <div id="wsearchRow" class="wsearch-opt hidden">
-                <label class="chk">
-                  <input type="checkbox" id="chkDisableWSearch" checked />
-                  <span id="lblDisableWSearch">Pause Windows Search (WSearch) service to save RAM (restored on uninstall)</span>
                 </label>
               </div>
             </div>

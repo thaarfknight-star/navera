@@ -3,8 +3,8 @@ mod custom_updater;
 use custom_updater::{check_github_release, download_and_launch_update, UpdateInfo};
 use navera_fs::{
     compress_to_zip, copy_item, create_folder, delete_to_trash, get_special_folders,
-    list_directory, list_drives, move_item, read_preview, rename_item, DirListing, DriveInfo,
-    FilePreview, OperationHistory, SpecialFolder, UndoAction,
+    list_directory, list_drives, move_item, read_preview, rename_item, snapshot_item_meta,
+    DirListing, DriveInfo, FilePreview, OperationHistory, SpecialFolder, UndoAction,
 };
 use navera_mft::{IndexStats, MftIndex, SearchResponse};
 use navera_win32::{
@@ -224,9 +224,12 @@ async fn cmd_copy_item(
     let created = tauri::async_runtime::spawn_blocking(move || copy_item(&src, &dst_dir))
         .await
         .map_err(|e| e.to_string())??;
+    let (expected_modified, expected_size) = snapshot_item_meta(Path::new(&created));
     if let Ok(mut h) = state.history.lock() {
         h.push(UndoAction::Copy {
             created: created.clone(),
+            expected_modified,
+            expected_size,
         });
     }
     Ok(created)
@@ -252,9 +255,9 @@ async fn cmd_move_item(
 }
 
 #[tauri::command]
-fn cmd_undo_last(state: State<'_, AppState>) -> Result<String, String> {
+fn cmd_undo_last(state: State<'_, AppState>, force: Option<bool>) -> Result<String, String> {
     let mut h = state.history.lock().map_err(|e| e.to_string())?;
-    h.undo_last()
+    h.undo_last(force.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -430,10 +433,20 @@ async fn cmd_check_updates() -> Result<UpdateInfo, String> {
 }
 
 #[tauri::command]
-async fn cmd_download_and_run_update(url: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || download_and_launch_update(&url))
-        .await
-        .map_err(|e| format!("Update download error: {e}"))?
+async fn cmd_download_and_run_update(
+    url: String,
+    checksums_url: Option<String>,
+    signature_url: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        download_and_launch_update(
+            &url,
+            checksums_url.as_deref(),
+            signature_url.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Update download error: {e}"))?
 }
 
 #[tauri::command]

@@ -10,12 +10,14 @@ use std::cmp::Ordering;
 use std::path::PathBuf;
 
 pub use engine::{
-    default_install_dir, run_install, run_uninstall, InstallMode, InstallOptions, ProgressEvent,
-    UninstallOptions,
+    default_install_dir, remove_installed_files_only, run_install, run_uninstall,
+    validate_and_normalize_install_dir, InstallManifest, InstallMode, InstallOptions,
+    ProgressEvent, UninstallOptions, INSTALL_MANIFEST_FILE,
 };
 pub use payload::{extract_embedded, pack_files, PayloadEntry, PayloadManifest, PAYLOAD_MAGIC};
 pub use process::{free_disk_space_bytes, stop_running_navera};
-pub use registry::read_installed_version;
+pub use registry::{is_autostart_enabled, read_installed_version};
+pub use shortcuts::{desktop_shortcut_exists, start_menu_shortcut_exists};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SetupMode {

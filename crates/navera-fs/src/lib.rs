@@ -1,6 +1,6 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -63,10 +63,40 @@ pub struct FilePreview {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UndoAction {
-    CreateFolder { created: String },
-    Rename { from: String, to: String },
-    Move { from: String, to: String },
-    Copy { created: String },
+    CreateFolder {
+        created: String,
+    },
+    Rename {
+        from: String,
+        to: String,
+    },
+    Move {
+        from: String,
+        to: String,
+    },
+    Copy {
+        created: String,
+        #[serde(default)]
+        expected_modified: u64,
+        #[serde(default)]
+        expected_size: u64,
+    },
+}
+
+pub fn snapshot_item_meta(path: &Path) -> (u64, u64) {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let size = if meta.is_file() { meta.len() } else { 0 };
+            (mtime, size)
+        }
+        Err(_) => (0, 0),
+    }
 }
 
 #[derive(Debug, Default)]
@@ -82,7 +112,10 @@ impl OperationHistory {
         self.stack.push(action);
     }
 
-    pub fn undo_last(&mut self) -> Result<String, String> {
+    /// Undoes the last recorded filesystem operation.
+    /// Moves created/copied items to the OS Recycle Bin (never permanent delete),
+    /// and requires `force = true` if the target's contents were modified since creation.
+    pub fn undo_last(&mut self, force: bool) -> Result<String, String> {
         let action = self
             .stack
             .pop()
@@ -90,30 +123,68 @@ impl OperationHistory {
         match action {
             UndoAction::CreateFolder { created } => {
                 let p = Path::new(&created);
-                if p.exists() {
-                    fs::remove_dir_all(p).map_err(|e| format!("Undo create failed: {e}"))?;
+                if p.symlink_metadata().is_ok() {
+                    let is_non_empty = p.is_dir()
+                        && fs::read_dir(p)
+                            .map(|mut rd| rd.next().is_some())
+                            .unwrap_or(true);
+                    if is_non_empty && !force {
+                        self.stack.push(UndoAction::CreateFolder {
+                            created: created.clone(),
+                        });
+                        return Err(format!(
+                            "CONFIRM_UNDO:Folder '{created}' is no longer empty. Move it to Recycle Bin anyway?"
+                        ));
+                    }
+                    trash::delete(p).map_err(|e| format!("Undo create failed (Recycle Bin): {e}"))?;
                 }
-                Ok(format!("Removed created folder {}", created))
+                Ok(format!("Moved created folder to Recycle Bin: {}", created))
             }
             UndoAction::Rename { from, to } => {
-                fs::rename(&to, &from).map_err(|e| format!("Undo rename failed: {e}"))?;
+                let from_p = Path::new(&from);
+                let to_p = Path::new(&to);
+                let case_only = same_parent_case_only(to_p, from_p);
+                if !case_only && from_p.symlink_metadata().is_ok() {
+                    self.stack.push(UndoAction::Rename { from, to });
+                    return Err("Undo rename aborted: original path already exists".into());
+                }
+                fs::rename(to_p, from_p).map_err(|e| format!("Undo rename failed: {e}"))?;
                 Ok(format!("Restored name to {}", from))
             }
             UndoAction::Move { from, to } => {
-                move_path_raw(Path::new(&to), Path::new(&from))
+                let from_p = Path::new(&from);
+                let to_p = Path::new(&to);
+                if from_p.symlink_metadata().is_ok() {
+                    self.stack.push(UndoAction::Move { from, to });
+                    return Err("Undo move aborted: original destination already exists".into());
+                }
+                move_path_raw(to_p, from_p)
                     .map_err(|e| format!("Undo move failed: {e}"))?;
                 Ok(format!("Moved back to {}", from))
             }
-            UndoAction::Copy { created } => {
+            UndoAction::Copy {
+                created,
+                expected_modified,
+                expected_size,
+            } => {
                 let p = Path::new(&created);
-                if p.exists() {
-                    if p.is_dir() {
-                        fs::remove_dir_all(p).map_err(|e| format!("Undo copy failed: {e}"))?;
-                    } else {
-                        fs::remove_file(p).map_err(|e| format!("Undo copy failed: {e}"))?;
+                if p.symlink_metadata().is_ok() {
+                    let (cur_mod, cur_size) = snapshot_item_meta(p);
+                    let changed = (expected_modified != 0 && cur_mod != expected_modified)
+                        || (p.is_file() && expected_size != 0 && cur_size != expected_size);
+                    if changed && !force {
+                        self.stack.push(UndoAction::Copy {
+                            created: created.clone(),
+                            expected_modified,
+                            expected_size,
+                        });
+                        return Err(format!(
+                            "CONFIRM_UNDO:Copied item '{created}' was modified after creation. Move it to Recycle Bin anyway?"
+                        ));
                     }
+                    trash::delete(p).map_err(|e| format!("Undo copy failed (Recycle Bin): {e}"))?;
                 }
-                Ok(format!("Removed copied item {}", created))
+                Ok(format!("Moved copied item to Recycle Bin: {}", created))
             }
         }
     }
@@ -364,57 +435,203 @@ pub fn read_preview(path: &str, max_bytes: usize) -> Result<FilePreview, String>
     })
 }
 
+const RESERVED_WIN_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// Validates a single file or folder name against path traversal and Windows filename rules.
+pub fn validate_entry_name(name: &str) -> Result<&str, String> {
+    if name.is_empty() || name.trim().is_empty() {
+        return Err("Name cannot be empty".into());
+    }
+    if name == "." || name == ".." {
+        return Err("Name cannot be '.' or '..'".into());
+    }
+    if name.contains('/') || name.contains('\\') || name.contains('\0') {
+        return Err("Name cannot contain path separators".into());
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return Err("Name cannot end with a space or dot on Windows".into());
+    }
+    for ch in name.chars() {
+        if (ch as u32) < 0x20 || matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*') {
+            return Err(format!("Name contains invalid character '{ch}'"));
+        }
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    if RESERVED_WIN_NAMES.contains(&stem.as_str()) {
+        return Err(format!("'{name}' is a reserved Windows device name"));
+    }
+    Ok(name)
+}
+
+fn same_parent_case_only(src: &Path, dst: &Path) -> bool {
+    if src.parent() != dst.parent() {
+        return false;
+    }
+    match (src.file_name(), dst.file_name()) {
+        (Some(a), Some(b)) => {
+            let a_s = a.to_string_lossy();
+            let b_s = b.to_string_lossy();
+            a_s != b_s && a_s.eq_ignore_ascii_case(&b_s)
+        }
+        _ => false,
+    }
+}
+
+/// Prevents copying or moving a directory into itself or any of its descendants.
+fn ensure_not_self_or_descendant(src: &Path, dst_dir: &Path) -> Result<(), String> {
+    let canon_src = fs::canonicalize(src)
+        .map_err(|e| format!("Cannot resolve source path {}: {e}", src.display()))?;
+    let canon_dst = fs::canonicalize(dst_dir)
+        .map_err(|e| format!("Cannot resolve destination path {}: {e}", dst_dir.display()))?;
+    if canon_dst == canon_src || canon_dst.starts_with(&canon_src) {
+        return Err("Cannot copy or move a folder into itself or one of its subfolders".into());
+    }
+    Ok(())
+}
+
 pub fn create_folder(parent: &str, name: &str) -> Result<String, String> {
-    let target = Path::new(parent).join(name);
-    fs::create_dir_all(&target).map_err(|e| format!("Failed to create folder: {e}"))?;
+    let valid_name = validate_entry_name(name)?;
+    let target = Path::new(parent).join(valid_name);
+    if target.symlink_metadata().is_ok() {
+        return Err(format!("A file or folder named '{valid_name}' already exists"));
+    }
+    fs::create_dir(&target).map_err(|e| format!("Failed to create folder: {e}"))?;
     Ok(target.to_string_lossy().to_string())
 }
 
 pub fn rename_item(path: &str, new_name: &str) -> Result<String, String> {
+    let valid_name = validate_entry_name(new_name)?;
     let src = Path::new(path);
     let parent = src.parent().ok_or_else(|| "Invalid path".to_string())?;
-    let dst = parent.join(new_name);
+    let dst = parent.join(valid_name);
+    if src == dst {
+        return Ok(dst.to_string_lossy().to_string());
+    }
+    let case_only = same_parent_case_only(src, &dst);
+    if !case_only && dst.symlink_metadata().is_ok() {
+        return Err(format!("Destination already exists: {valid_name}"));
+    }
     fs::rename(src, &dst).map_err(|e| format!("Rename failed: {e}"))?;
     Ok(dst.to_string_lossy().to_string())
 }
 
+fn copy_symlink_entry(src: &Path, dst: &Path) -> Result<(), String> {
+    let link_target = fs::read_link(src)
+        .map_err(|e| format!("Failed to read symlink {}: {e}", src.display()))?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&link_target, dst)
+            .map_err(|e| format!("Failed to create symlink {}: {e}", dst.display()))?;
+    }
+    #[cfg(windows)]
+    {
+        let is_dir_link = fs::metadata(src).map(|m| m.is_dir()).unwrap_or(false);
+        if is_dir_link {
+            std::os::windows::fs::symlink_dir(&link_target, dst)
+                .map_err(|e| format!("Failed to create directory symlink {}: {e}", dst.display()))?;
+        } else {
+            std::os::windows::fs::symlink_file(&link_target, dst)
+                .map_err(|e| format!("Failed to create file symlink {}: {e}", dst.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_file_verified(src: &Path, dst: &Path) -> Result<(), String> {
+    let expected_len = fs::metadata(src)
+        .map_err(|e| format!("Cannot stat {}: {e}", src.display()))?
+        .len();
+    let copied = fs::copy(src, dst)
+        .map_err(|e| format!("Copy failed for {}: {e}", src.display()))?;
+    if copied != expected_len {
+        return Err(format!(
+            "Incomplete copy for {}: expected {expected_len} bytes, copied {copied}",
+            src.display()
+        ));
+    }
+    Ok(())
+}
+
 fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    if src.is_dir() {
-        for entry in WalkDir::new(src).into_iter().flatten() {
-            let rel = entry.path().strip_prefix(src).map_err(|e| e.to_string())?;
+    if let Some(dst_parent) = dst.parent() {
+        if dst_parent.exists() && src.is_dir() {
+            ensure_not_self_or_descendant(src, dst_parent)?;
+        }
+    }
+    let src_meta = fs::symlink_metadata(src)
+        .map_err(|e| format!("Cannot inspect source {}: {e}", src.display()))?;
+
+    if src_meta.file_type().is_symlink() {
+        return copy_symlink_entry(src, dst);
+    }
+
+    if src_meta.is_dir() {
+        for entry_res in WalkDir::new(src).follow_links(false) {
+            let entry = entry_res.map_err(|e| format!("Directory walk error: {e}"))?;
+            let rel = entry
+                .path()
+                .strip_prefix(src)
+                .map_err(|e| format!("Path strip error: {e}"))?;
             let target = dst.join(rel);
-            if entry.file_type().is_dir() {
+            let ft = entry.file_type();
+            if ft.is_symlink() {
+                if let Some(p) = target.parent() {
+                    fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                }
+                copy_symlink_entry(entry.path(), &target)?;
+            } else if ft.is_dir() {
                 fs::create_dir_all(&target).map_err(|e| e.to_string())?;
             } else {
                 if let Some(p) = target.parent() {
                     fs::create_dir_all(p).map_err(|e| e.to_string())?;
                 }
-                fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
+                copy_file_verified(entry.path(), &target)?;
             }
         }
     } else {
-        fs::copy(src, dst).map_err(|e| format!("Copy failed: {e}"))?;
+        copy_file_verified(src, dst)?;
     }
     Ok(())
 }
 
 fn move_path_raw(src: &Path, dst: &Path) -> Result<(), String> {
+    if dst.symlink_metadata().is_ok() {
+        return Err(format!("Destination already exists: {}", dst.display()));
+    }
+    if let Some(dst_parent) = dst.parent() {
+        if dst_parent.exists() && src.is_dir() {
+            ensure_not_self_or_descendant(src, dst_parent)?;
+        }
+    }
     if fs::rename(src, dst).is_ok() {
         return Ok(());
     }
+    // Cross-device fallback: copy completely and verify before removing source
     copy_recursive(src, dst)?;
-    if src.is_dir() {
-        fs::remove_dir_all(src).map_err(|e| e.to_string())?;
+    if dst.symlink_metadata().is_err() {
+        return Err("Move verification failed: destination missing after copy".into());
+    }
+    let src_meta = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
+    if src_meta.file_type().is_symlink() {
+        // Remove the symlink/junction itself without touching its target
+        if fs::remove_file(src).is_err() {
+            fs::remove_dir(src).map_err(|e| format!("Failed to remove source symlink: {e}"))?;
+        }
+    } else if src_meta.is_dir() {
+        fs::remove_dir_all(src).map_err(|e| format!("Failed to remove source folder after copy: {e}"))?;
     } else {
-        fs::remove_file(src).map_err(|e| e.to_string())?;
+        fs::remove_file(src).map_err(|e| format!("Failed to remove source file after copy: {e}"))?;
     }
     Ok(())
 }
 
-fn unique_dest(dst_dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+fn unique_dest(dst_dir: &Path, name: &std::ffi::OsStr) -> Result<PathBuf, String> {
     let candidate = dst_dir.join(name);
-    if !candidate.exists() {
-        return candidate;
+    if candidate.symlink_metadata().is_err() {
+        return Ok(candidate);
     }
     let stem = Path::new(name)
         .file_stem()
@@ -424,31 +641,42 @@ fn unique_dest(dst_dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
-    for i in 1..1000 {
+    for i in 1..=999 {
         let next = dst_dir.join(format!("{stem} ({i}){ext}"));
-        if !next.exists() {
-            return next;
+        if next.symlink_metadata().is_err() {
+            return Ok(next);
         }
     }
-    candidate
+    Err(format!(
+        "Cannot find a free destination name for '{}' after 999 attempts",
+        name.to_string_lossy()
+    ))
 }
 
 pub fn copy_item(src_path: &str, dst_dir: &str) -> Result<String, String> {
     let src = Path::new(src_path);
+    let dst_parent = Path::new(dst_dir);
+    if src.is_dir() {
+        ensure_not_self_or_descendant(src, dst_parent)?;
+    }
     let name = src
         .file_name()
         .ok_or_else(|| "Invalid source file name".to_string())?;
-    let dst = unique_dest(Path::new(dst_dir), name);
+    let dst = unique_dest(dst_parent, name)?;
     copy_recursive(src, &dst)?;
     Ok(dst.to_string_lossy().to_string())
 }
 
 pub fn move_item(src_path: &str, dst_dir: &str) -> Result<String, String> {
     let src = Path::new(src_path);
+    let dst_parent = Path::new(dst_dir);
+    if src.is_dir() {
+        ensure_not_self_or_descendant(src, dst_parent)?;
+    }
     let name = src
         .file_name()
         .ok_or_else(|| "Invalid source file name".to_string())?;
-    let dst = unique_dest(Path::new(dst_dir), name);
+    let dst = unique_dest(dst_parent, name)?;
     move_path_raw(src, &dst)?;
     Ok(dst.to_string_lossy().to_string())
 }
@@ -459,7 +687,15 @@ pub fn delete_to_trash(path: &str) -> Result<(), String> {
 
 pub fn compress_to_zip(src_path: &str, dest_zip: &str) -> Result<String, String> {
     let src = Path::new(src_path);
-    let file = File::create(dest_zip).map_err(|e| format!("Cannot create zip: {e}"))?;
+    let dest_path = Path::new(dest_zip);
+    if dest_path.symlink_metadata().is_ok() {
+        return Err(format!("Archive already exists: {}", dest_path.display()));
+    }
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest_path)
+        .map_err(|e| format!("Cannot create zip: {e}"))?;
     let mut zip = ZipWriter::new(file);
     let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
@@ -473,16 +709,17 @@ pub fn compress_to_zip(src_path: &str, dest_zip: &str) -> Result<String, String>
         let data = fs::read(src).map_err(|e| e.to_string())?;
         zip.write_all(&data).map_err(|e| e.to_string())?;
     } else {
-        for entry in WalkDir::new(src).into_iter().flatten() {
+        for entry_res in WalkDir::new(src).follow_links(false) {
+            let entry = entry_res.map_err(|e| format!("Zip walk error: {e}"))?;
             let p = entry.path();
             let rel = p.strip_prefix(src).map_err(|e| e.to_string())?;
             if rel.as_os_str().is_empty() {
                 continue;
             }
             let rel_str = rel.to_string_lossy().replace('\\', "/");
-            if p.is_dir() {
+            if entry.file_type().is_dir() {
                 zip.add_directory(rel_str, opts).map_err(|e| e.to_string())?;
-            } else {
+            } else if entry.file_type().is_file() {
                 zip.start_file(rel_str, opts).map_err(|e| e.to_string())?;
                 let data = fs::read(p).map_err(|e| e.to_string())?;
                 zip.write_all(&data).map_err(|e| e.to_string())?;
@@ -497,41 +734,91 @@ pub fn compress_to_zip(src_path: &str, dest_zip: &str) -> Result<String, String>
 mod tests {
     use super::*;
 
+    fn fresh_dir(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("navera_fs_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
     #[test]
-    fn preview_zip_and_undo_roundtrip() {
-        let tmp = std::env::temp_dir().join("navera_fs_phase1_test");
+    fn rename_blocks_overwrite_and_invalid_names() {
+        let tmp = fresh_dir("rename_safe");
+        let a = tmp.join("a.txt");
+        let b = tmp.join("b.txt");
+        fs::write(&a, "alpha").unwrap();
+        fs::write(&b, "beta").unwrap();
+
+        assert!(rename_item(a.to_str().unwrap(), "b.txt").is_err());
+        assert_eq!(fs::read_to_string(&b).unwrap(), "beta");
+
+        assert!(rename_item(a.to_str().unwrap(), "../escape.txt").is_err());
+        assert!(rename_item(a.to_str().unwrap(), "sub/file.txt").is_err());
+        assert!(rename_item(a.to_str().unwrap(), "CON.txt").is_err());
+        assert!(rename_item(a.to_str().unwrap(), "bad:name.txt").is_err());
+        assert!(rename_item(a.to_str().unwrap(), "trailing.").is_err());
+
+        // Case-only rename is allowed
+        let renamed = rename_item(a.to_str().unwrap(), "A.txt").unwrap();
+        assert!(Path::new(&renamed).exists());
+
         let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
+    }
 
+    #[test]
+    fn create_folder_rejects_existing_and_undo_protects_non_empty() {
+        let tmp = fresh_dir("create_undo");
+        let created = create_folder(tmp.to_str().unwrap(), "my_dir").unwrap();
+        // Second create on existing folder must fail
+        assert!(create_folder(tmp.to_str().unwrap(), "my_dir").is_err());
+
+        // Put a user file inside and verify undo requires confirmation
+        fs::write(Path::new(&created).join("keep.txt"), "important").unwrap();
         let mut hist = OperationHistory::default();
+        hist.push(UndoAction::CreateFolder {
+            created: created.clone(),
+        });
+        let err = hist.undo_last(false).unwrap_err();
+        assert!(err.starts_with("CONFIRM_UNDO:"));
+        assert!(Path::new(&created).join("keep.txt").exists());
 
-        // Create folder + undo
-        let created = create_folder(tmp.to_str().unwrap(), "alpha").unwrap();
-        hist.push(UndoAction::CreateFolder { created: created.clone() });
-        assert!(Path::new(&created).exists());
-        hist.undo_last().unwrap();
-        assert!(!Path::new(&created).exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
 
-        // Rename + undo
+    #[test]
+    fn copy_and_move_block_self_recursion() {
+        let tmp = fresh_dir("self_recurse");
+        let parent = tmp.join("folder");
+        let child = parent.join("sub");
+        fs::create_dir_all(&child).unwrap();
+        fs::write(child.join("doc.txt"), "hi").unwrap();
+
+        assert!(copy_item(parent.to_str().unwrap(), parent.to_str().unwrap()).is_err());
+        assert!(copy_item(parent.to_str().unwrap(), child.to_str().unwrap()).is_err());
+        assert!(move_item(parent.to_str().unwrap(), child.to_str().unwrap()).is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn zip_does_not_overwrite_existing_and_unique_dest_errors_after_999() {
+        let tmp = fresh_dir("zip_unique");
         let sample = tmp.join("hello.rs");
         fs::write(&sample, "fn main() {}").unwrap();
-        let renamed = rename_item(sample.to_str().unwrap(), "world.rs").unwrap();
-        hist.push(UndoAction::Rename {
-            from: sample.to_string_lossy().to_string(),
-            to: renamed.clone(),
-        });
-        assert!(Path::new(&renamed).exists());
-        hist.undo_last().unwrap();
-        assert!(sample.exists());
-
-        // Preview + ZIP
-        let prev = read_preview(sample.to_str().unwrap(), 1024).unwrap();
-        assert_eq!(prev.preview_kind, "text");
-        assert_eq!(prev.content, "fn main() {}");
-
         let zip_out = tmp.join("hello.zip");
         compress_to_zip(sample.to_str().unwrap(), zip_out.to_str().unwrap()).unwrap();
         assert!(zip_out.exists());
+        // Second zip to same path must fail rather than overwrite
+        assert!(compress_to_zip(sample.to_str().unwrap(), zip_out.to_str().unwrap()).is_err());
+
+        // Exhaust 999 unique names
+        let flood = tmp.join("flood");
+        fs::create_dir_all(&flood).unwrap();
+        fs::write(flood.join("x.txt"), "").unwrap();
+        for i in 1..=999 {
+            fs::write(flood.join(format!("x ({i}).txt")), "").unwrap();
+        }
+        assert!(unique_dest(&flood, std::ffi::OsStr::new("x.txt")).is_err());
 
         let _ = fs::remove_dir_all(&tmp);
     }

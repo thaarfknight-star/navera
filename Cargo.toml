@@ -28,6 +28,7 @@ trash = "5"
 rfd = "0.15"
 base64 = "0.22"
 notify = "6"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 
 [profile.release]
 opt-level = "z"

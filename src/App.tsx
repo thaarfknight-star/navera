@@ -46,7 +46,6 @@ import {
   DEFAULT_CONFIG,
   deleteToTrash,
   downloadAndRunUpdate,
-  enableShellReplacement,
   getShellStatus,
   getIndexStats,
   getInitialPath,
@@ -71,7 +70,6 @@ import {
   setDefaultExplorerEnabled,
   showProperties,
   toggleBar,
-  trimMemory,
   undoLast,
   watchDir,
   winClose,
@@ -415,12 +413,27 @@ export default function App() {
 
   const handleUndo = useCallback(async () => {
     try {
-      const msg = await undoLast();
+      const msg = await undoLast(false);
       await refreshActiveDir();
       if (viewMode === 'dual') listDir(secondaryPath).then(setSecondaryListing).catch(() => {});
       notify(msg);
     } catch (err) {
-      notify(String(err));
+      const text = String(err);
+      if (text.includes('CONFIRM_UNDO:')) {
+        const promptMsg = text.split('CONFIRM_UNDO:')[1] || 'Item was modified. Move to Recycle Bin anyway?';
+        if (window.confirm(promptMsg)) {
+          try {
+            const msg = await undoLast(true);
+            await refreshActiveDir();
+            if (viewMode === 'dual') listDir(secondaryPath).then(setSecondaryListing).catch(() => {});
+            notify(msg);
+          } catch (err2) {
+            notify(String(err2));
+          }
+        }
+        return;
+      }
+      notify(text);
     }
   }, [refreshActiveDir, viewMode, secondaryPath, notify]);
 
@@ -653,8 +666,12 @@ export default function App() {
             </button>
             <button
               onClick={async () => {
-                const info = await checkUpdates();
-                setUpdateInfo(info);
+                try {
+                  const info = await checkUpdates();
+                  setUpdateInfo(info);
+                } catch (err) {
+                  notify(String(err));
+                }
               }}
               className="p-1.5 rounded-lg hover:bg-white/10"
               title="Check for Updates"
@@ -1355,30 +1372,12 @@ export default function App() {
                   }}
                 />
               </label>
-              <div className="p-2.5 rounded-xl space-y-2" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="font-medium">Full Shell &amp; Services</div>
-                    <div className="text-[10.5px] opacity-65">Winlogon Shell + WSearch optimization</div>
+              {shellStatus.shellReplaced && (
+                <div className="p-2.5 rounded-xl space-y-2" style={{ background: 'var(--surface)', border: '1px solid var(--accent)' }}>
+                  <div className="font-medium text-xs">Legacy Shell Replacement Active</div>
+                  <div className="text-[10.5px] opacity-75 leading-snug">
+                    Windows Explorer shell is currently overridden. Restore the default Windows taskbar &amp; desktop shell anytime:
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={shellStatus.shellReplaced}
-                    onChange={async (e) => {
-                      try {
-                        const next = e.target.checked
-                          ? await enableShellReplacement(true, false)
-                          : await restoreWindowsShell();
-                        setShellStatus(next);
-                        notify(next.statusNote);
-                      } catch (err) {
-                        notify(String(err));
-                      }
-                    }}
-                  />
-                </div>
-                <div className="text-[10px] opacity-65 leading-snug">{shellStatus.statusNote}</div>
-                <div className="flex gap-1.5 pt-1">
                   <button
                     onClick={async () => {
                       try {
@@ -1389,23 +1388,13 @@ export default function App() {
                         notify(String(err));
                       }
                     }}
-                    className="flex-1 px-2 py-1 rounded-lg text-[10.5px] font-medium hover:bg-white/10"
-                    style={{ border: '1px solid var(--border)' }}
+                    className="w-full px-2 py-1.5 rounded-lg text-[11px] font-medium text-white"
+                    style={{ background: 'var(--accent)' }}
                   >
-                    Restore Shell
-                  </button>
-                  <button
-                    onClick={async () => {
-                      await trimMemory();
-                      notify('Working set RAM trimmed');
-                    }}
-                    className="flex-1 px-2 py-1 rounded-lg text-[10.5px] font-medium hover:bg-white/10"
-                    style={{ border: '1px solid var(--border)' }}
-                  >
-                    Trim RAM
+                    Restore Default Windows Shell
                   </button>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </div>
@@ -1497,7 +1486,7 @@ export default function App() {
                   onClick={async () => {
                     try {
                       notify('Downloading Navera Setup...');
-                      await downloadAndRunUpdate(updateInfo.setupDownloadUrl!);
+                      await downloadAndRunUpdate(updateInfo.setupDownloadUrl!, updateInfo.checksumsUrl, updateInfo.signatureUrl);
                     } catch (err) {
                       notify(String(err));
                     }

@@ -128,8 +128,8 @@ export async function moveItem(src: string, dstDir: string): Promise<string> {
   return `${dstDir}\\moved`;
 }
 
-export async function undoLast(): Promise<string> {
-  if (isTauri()) return tauriInvoke<string>('cmd_undo_last');
+export async function undoLast(force = false): Promise<string> {
+  if (isTauri()) return tauriInvoke<string>('cmd_undo_last', { force });
   return 'Nothing to undo in browser demo mode';
 }
 
@@ -243,6 +243,8 @@ export async function checkUpdates(): Promise<UpdateInfo> {
     updateAvailable: false,
     releaseUrl: 'https://github.com/thaarfknight-star/navera/releases',
     setupDownloadUrl: null,
+    checksumsUrl: null,
+    signatureUrl: null,
     changelog: 'You are running the latest version of Navera.',
   };
 }
@@ -341,7 +343,17 @@ export async function trimMemory(): Promise<boolean> {
   return true;
 }
 
-export async function downloadAndRunUpdate(url: string): Promise<void> {
-  if (isTauri()) return tauriInvoke<void>('cmd_download_and_run_update', { url });
+export async function downloadAndRunUpdate(
+  url: string,
+  checksumsUrl: string | null = null,
+  signatureUrl: string | null = null
+): Promise<void> {
+  if (isTauri()) {
+    return tauriInvoke<void>('cmd_download_and_run_update', {
+      url,
+      checksumsUrl,
+      signatureUrl,
+    });
+  }
   window.open(url, '_blank');
 }
