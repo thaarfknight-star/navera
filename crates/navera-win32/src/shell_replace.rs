@@ -55,7 +55,7 @@ mod win_shell {
         load_shell_backup, save_shell_backup, shell_backup_path, ShellBackup,
         ShellReplacementStatus,
     };
-    use crate::integration::{set_context_menu_enabled, set_default_explorer_enabled};
+    use crate::integration::{set_context_menu_for_exe, set_default_explorer_enabled, set_default_explorer_for_exe};
     use std::os::windows::process::CommandExt;
     use std::path::Path;
     use std::process::Command;
@@ -223,9 +223,9 @@ mod win_shell {
             let _ = run_key.set_value(RUN_VALUE_NAME, &shell_cmd);
         }
 
-        // 4. Enable Win+E / Folder override + "Open in Navera" context menu
-        let _ = set_context_menu_enabled(true);
-        let _ = set_default_explorer_enabled(true);
+        // 4. Enable Win+E / Folder override + "Open in Navera" context menu using app_exe (never installer exe!)
+        let _ = set_context_menu_for_exe(app_exe, true);
+        let _ = set_default_explorer_for_exe(app_exe, true);
 
         // 5. Optional Windows Search (WSearch) service optimization (gracefully skips if non-admin)
         let mut wsearch_note = String::new();

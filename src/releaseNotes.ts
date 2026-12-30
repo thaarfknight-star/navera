@@ -4,9 +4,18 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const CURRENT_VERSION = '0.1.0';
+export const CURRENT_VERSION = '0.1.1';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '0.1.1',
+    date: '2026-12-30',
+    highlights: [
+      'Fixed This PC / Folder opening the installer instead of Navera: shell replacement now registers navera-app.exe explicitly and updates automatically repair existing HKCU Folder entries.',
+      'True transparent Liquid Glass: enabled native window transparency and removed the opaque gradient background so Liquid Glass floats cleanly over the desktop.',
+      'Removed remaining SVG displacement filters from Navera Bar and Quick Launcher for smooth GPU-accelerated glass rendering.',
+    ],
+  },
   {
     version: '0.1.0',
     date: '2026-12-30',

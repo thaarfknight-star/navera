@@ -3,7 +3,8 @@ pub mod shell_replace;
 
 pub use integration::{
     get_integration_status, parse_initial_dir_arg, set_context_menu_enabled,
-    set_default_explorer_enabled, uninstall_all_integrations, WindowsIntegrationStatus,
+    set_context_menu_for_exe, set_default_explorer_enabled, set_default_explorer_for_exe,
+    uninstall_all_integrations, WindowsIntegrationStatus,
 };
 pub use shell_replace::{
     enable_shell_replacement, get_shell_status, restore_windows_shell, ShellReplacementStatus,
