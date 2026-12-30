@@ -19,7 +19,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{
-    AppHandle, Emitter, Manager, ResizeDirection, State, WebviewUrl, WebviewWindowBuilder, Window,
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, Window,
     WindowEvent,
 };
 
@@ -543,17 +543,18 @@ fn cmd_win_start_dragging(window: Window) -> Result<(), String> {
 
 #[tauri::command]
 fn cmd_win_start_resize(window: Window, direction: String) -> Result<(), String> {
-    let dir = match direction.as_str() {
-        "n" => ResizeDirection::North,
-        "s" => ResizeDirection::South,
-        "e" => ResizeDirection::East,
-        "w" => ResizeDirection::West,
-        "ne" => ResizeDirection::NorthEast,
-        "nw" => ResizeDirection::NorthWest,
-        "se" => ResizeDirection::SouthEast,
-        "sw" => ResizeDirection::SouthWest,
+    let variant = match direction.as_str() {
+        "n" => "\"North\"",
+        "s" => "\"South\"",
+        "e" => "\"East\"",
+        "w" => "\"West\"",
+        "ne" => "\"NorthEast\"",
+        "nw" => "\"NorthWest\"",
+        "se" => "\"SouthEast\"",
+        "sw" => "\"SouthWest\"",
         _ => return Err(format!("Invalid resize direction: {direction}")),
     };
+    let dir = serde_json::from_str(variant).map_err(|e| e.to_string())?;
     window.start_resize_dragging(dir).map_err(|e| e.to_string())
 }
 
