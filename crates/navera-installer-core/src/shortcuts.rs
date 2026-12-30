@@ -7,7 +7,10 @@ pub fn create_shortcuts(
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         use std::process::Command;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let target = install_dir.join("navera-app.exe");
         let target_str = target.to_string_lossy().replace('\'', "''");
         let work_str = install_dir.to_string_lossy().replace('\'', "''");
@@ -24,7 +27,17 @@ pub fn create_shortcuts(
             ));
         }
         let _ = Command::new("powershell.exe")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
         Ok(())
     }
@@ -38,7 +51,10 @@ pub fn create_shortcuts(
 pub fn remove_shortcuts() -> Result<(), String> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         use std::process::Command;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let script = r#"
             $d = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Navera.lnk'
             if (Test-Path $d) { Remove-Item -Force $d }
@@ -46,7 +62,17 @@ pub fn remove_shortcuts() -> Result<(), String> {
             if (Test-Path $p) { Remove-Item -Recurse -Force $p }
         "#;
         let _ = Command::new("powershell.exe")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
         Ok(())
     }

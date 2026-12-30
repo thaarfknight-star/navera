@@ -97,37 +97,51 @@ fn cmd_get_initial_path(state: State<'_, AppState>) -> Option<String> {
 }
 
 #[tauri::command]
-fn cmd_get_windows_integration() -> WindowsIntegrationStatus {
-    get_integration_status()
+async fn cmd_get_windows_integration() -> Result<WindowsIntegrationStatus, String> {
+    tauri::async_runtime::spawn_blocking(get_integration_status)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn cmd_set_context_menu(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
-    set_context_menu_enabled(enabled)
+async fn cmd_set_context_menu(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || set_context_menu_enabled(enabled))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn cmd_set_default_explorer(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
-    set_default_explorer_enabled(enabled)
+async fn cmd_set_default_explorer(enabled: bool) -> Result<WindowsIntegrationStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || set_default_explorer_enabled(enabled))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn cmd_get_shell_status() -> ShellReplacementStatus {
-    get_shell_status()
+async fn cmd_get_shell_status() -> Result<ShellReplacementStatus, String> {
+    tauri::async_runtime::spawn_blocking(get_shell_status)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn cmd_enable_shell_replacement(
+async fn cmd_enable_shell_replacement(
     disable_wsearch: bool,
     stop_explorer_now: bool,
 ) -> Result<ShellReplacementStatus, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    enable_shell_replacement(&exe, disable_wsearch, stop_explorer_now)
+    tauri::async_runtime::spawn_blocking(move || {
+        enable_shell_replacement(&exe, disable_wsearch, stop_explorer_now)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn cmd_restore_windows_shell() -> Result<ShellReplacementStatus, String> {
-    restore_windows_shell()
+async fn cmd_restore_windows_shell() -> Result<ShellReplacementStatus, String> {
+    tauri::async_runtime::spawn_blocking(restore_windows_shell)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -136,32 +150,42 @@ fn cmd_trim_memory() -> bool {
 }
 
 #[tauri::command]
-fn cmd_get_special_folders() -> Vec<SpecialFolder> {
-    get_special_folders()
+async fn cmd_get_special_folders() -> Result<Vec<SpecialFolder>, String> {
+    tauri::async_runtime::spawn_blocking(get_special_folders)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn cmd_list_drives() -> Vec<DriveInfo> {
-    list_drives()
+async fn cmd_list_drives() -> Result<Vec<DriveInfo>, String> {
+    tauri::async_runtime::spawn_blocking(list_drives)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn cmd_list_dir(path: String) -> Result<DirListing, String> {
-    list_directory(&path)
+async fn cmd_list_dir(path: String) -> Result<DirListing, String> {
+    tauri::async_runtime::spawn_blocking(move || list_directory(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn cmd_read_preview(path: String) -> Result<FilePreview, String> {
-    read_preview(&path, 32 * 1024)
+async fn cmd_read_preview(path: String) -> Result<FilePreview, String> {
+    tauri::async_runtime::spawn_blocking(move || read_preview(&path, 32 * 1024))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn cmd_create_folder(
+async fn cmd_create_folder(
     state: State<'_, AppState>,
     parent: String,
     name: String,
 ) -> Result<String, String> {
-    let created = create_folder(&parent, &name)?;
+    let created = tauri::async_runtime::spawn_blocking(move || create_folder(&parent, &name))
+        .await
+        .map_err(|e| e.to_string())??;
     if let Ok(mut h) = state.history.lock() {
         h.push(UndoAction::CreateFolder {
             created: created.clone(),
@@ -171,12 +195,15 @@ fn cmd_create_folder(
 }
 
 #[tauri::command]
-fn cmd_rename_item(
+async fn cmd_rename_item(
     state: State<'_, AppState>,
     path: String,
     new_name: String,
 ) -> Result<String, String> {
-    let to = rename_item(&path, &new_name)?;
+    let p_clone = path.clone();
+    let to = tauri::async_runtime::spawn_blocking(move || rename_item(&p_clone, &new_name))
+        .await
+        .map_err(|e| e.to_string())??;
     if let Ok(mut h) = state.history.lock() {
         h.push(UndoAction::Rename {
             from: path,
@@ -187,12 +214,14 @@ fn cmd_rename_item(
 }
 
 #[tauri::command]
-fn cmd_copy_item(
+async fn cmd_copy_item(
     state: State<'_, AppState>,
     src: String,
     dst_dir: String,
 ) -> Result<String, String> {
-    let created = copy_item(&src, &dst_dir)?;
+    let created = tauri::async_runtime::spawn_blocking(move || copy_item(&src, &dst_dir))
+        .await
+        .map_err(|e| e.to_string())??;
     if let Ok(mut h) = state.history.lock() {
         h.push(UndoAction::Copy {
             created: created.clone(),
@@ -202,12 +231,15 @@ fn cmd_copy_item(
 }
 
 #[tauri::command]
-fn cmd_move_item(
+async fn cmd_move_item(
     state: State<'_, AppState>,
     src: String,
     dst_dir: String,
 ) -> Result<String, String> {
-    let to = move_item(&src, &dst_dir)?;
+    let src_clone = src.clone();
+    let to = tauri::async_runtime::spawn_blocking(move || move_item(&src_clone, &dst_dir))
+        .await
+        .map_err(|e| e.to_string())??;
     if let Ok(mut h) = state.history.lock() {
         h.push(UndoAction::Move {
             from: src,
@@ -224,13 +256,17 @@ fn cmd_undo_last(state: State<'_, AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn cmd_delete_to_trash(path: String) -> Result<(), String> {
-    delete_to_trash(&path)
+async fn cmd_delete_to_trash(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || delete_to_trash(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn cmd_compress_zip(src: String, dest_zip: String) -> Result<String, String> {
-    compress_to_zip(&src, &dest_zip)
+async fn cmd_compress_zip(src: String, dest_zip: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || compress_to_zip(&src, &dest_zip))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -269,27 +305,39 @@ fn cmd_watch_dir(app: AppHandle, state: State<'_, AppState>, path: String) -> Re
 }
 
 #[tauri::command]
-fn cmd_index_root(state: State<'_, AppState>, root: String) -> Result<usize, String> {
-    let mut idx = state.index.lock().map_err(|e| e.to_string())?;
-    let n = idx.index_directory(Path::new(&root), 25_000);
-    idx.shrink_to_fit();
-    let _ = trim_working_set();
-    Ok(n)
+async fn cmd_index_root(state: State<'_, AppState>, root: String) -> Result<usize, String> {
+    let index = Arc::clone(&state.index);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut idx = index.lock().map_err(|e| e.to_string())?;
+        let n = idx.index_directory(Path::new(&root), 25_000);
+        idx.shrink_to_fit();
+        let _ = trim_working_set();
+        Ok(n)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn cmd_index_all_drives(state: State<'_, AppState>) -> Result<IndexStats, String> {
-    let letters = collect_drive_letters();
-    let mut idx = state.index.lock().map_err(|e| e.to_string())?;
-    if letters.is_empty() {
-        idx.clear();
-        idx.index_directory(Path::new("/"), 20_000);
-        idx.shrink_to_fit();
-        return Ok(idx.stats());
-    }
-    let stats = idx.index_all_drives(&letters, 60_000);
-    let _ = trim_working_set();
-    Ok(stats)
+async fn cmd_index_all_drives(state: State<'_, AppState>) -> Result<IndexStats, String> {
+    let index = Arc::clone(&state.index);
+    tauri::async_runtime::spawn_blocking(move || {
+        let letters = collect_drive_letters();
+        let mut temp = MftIndex::default();
+        if letters.is_empty() {
+            temp.index_directory(Path::new("/"), 20_000);
+            temp.shrink_to_fit();
+        } else {
+            temp.index_all_drives(&letters, 60_000);
+        }
+        let stats = temp.stats();
+        let mut idx = index.lock().map_err(|e| e.to_string())?;
+        *idx = temp;
+        let _ = trim_working_set();
+        Ok(stats)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -299,9 +347,14 @@ fn cmd_index_stats(state: State<'_, AppState>) -> Result<IndexStats, String> {
 }
 
 #[tauri::command]
-fn cmd_search(state: State<'_, AppState>, query: String) -> Result<SearchResponse, String> {
-    let idx = state.index.lock().map_err(|e| e.to_string())?;
-    Ok(idx.query(&query, 32))
+async fn cmd_search(state: State<'_, AppState>, query: String) -> Result<SearchResponse, String> {
+    let index = Arc::clone(&state.index);
+    tauri::async_runtime::spawn_blocking(move || {
+        let idx = index.lock().map_err(|e| e.to_string())?;
+        Ok(idx.query(&query, 32))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

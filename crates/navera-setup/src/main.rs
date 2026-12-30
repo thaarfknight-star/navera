@@ -165,7 +165,7 @@ fn main() {
     if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
         std::env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--renderer-process-limit=1 --disable-background-networking --disable-default-apps --disable-extensions --disable-sync",
+            "--disable-background-networking --disable-default-apps --disable-extensions --disable-sync",
         );
     }
 

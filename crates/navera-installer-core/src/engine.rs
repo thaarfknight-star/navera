@@ -106,7 +106,9 @@ pub fn run_install(
                 percent: 88,
                 step: "Configuring standalone app & shell context menu...".into(),
             });
-            let _ = restore_windows_shell();
+            if navera_win32::shell_replace::shell_backup_path().exists() {
+                let _ = restore_windows_shell();
+            }
             register_explorer_integration(&app_exe, false)?;
             set_autostart_entry(&app_exe, opts.autostart, false);
         }
