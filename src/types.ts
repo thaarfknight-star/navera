@@ -100,10 +100,14 @@ export interface UpdateInfo {
   changelog: string;
 }
 
-export interface ClipboardState {
-  mode: 'copy' | 'cut';
+export interface ClipboardItem {
   path: string;
   name: string;
+}
+
+export interface ClipboardState {
+  mode: 'copy' | 'cut';
+  items: ClipboardItem[];
 }
 
 export interface WindowsIntegrationStatus {

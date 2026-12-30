@@ -18,12 +18,14 @@ import {
   HardDrive,
   Image as ImageIcon,
   Info,
+  Languages,
   LayoutGrid,
   List,
   Maximize2,
   Minus,
   Monitor,
   Music,
+  PanelLeft,
   PanelRight,
   Pencil,
   Plus,
@@ -46,12 +48,14 @@ import {
   DEFAULT_CONFIG,
   deleteToTrash,
   downloadAndRunUpdate,
-  getShellStatus,
+  getHotkeyStatus,
   getIndexStats,
   getInitialPath,
+  getShellStatus,
   getSpecialFolders,
   getWindowsIntegration,
   indexAllDrives,
+  isBarOpen,
   listDir,
   listDrives,
   loadConfig,
@@ -86,6 +90,7 @@ import type {
   IndexStats,
   NaveraConfig,
   SearchResponse,
+  ShellReplacementStatus,
   SortDir,
   SortField,
   SpecialFolder,
@@ -93,9 +98,87 @@ import type {
   ThemeName,
   UpdateInfo,
   ViewMode,
-  ShellReplacementStatus,
   WindowsIntegrationStatus,
 } from './types';
+
+type Lang = 'en' | 'fa';
+
+const UI_STRINGS: Record<Lang, Record<string, string>> = {
+  en: {
+    ntfsSearch: 'NTFS Search',
+    filterPlaceholder: 'Filter...',
+    paste: 'Paste',
+    newFolder: 'New',
+    quickAccess: 'Quick Access',
+    drives: 'Drives · NTFS',
+    name: 'Name',
+    type: 'Type',
+    modified: 'Modified',
+    size: 'Size',
+    selectToInspect: 'Select a file to inspect',
+    selectedCount: 'selected',
+    open: 'Open',
+    rename: 'Rename',
+    cut: 'Cut',
+    copy: 'Copy',
+    openInTerminal: 'Open in Terminal',
+    compressZip: 'Compress to ZIP',
+    properties: 'Properties',
+    moveToTrash: 'Move to Recycle Bin',
+    settings: 'Settings',
+    reset: 'Reset',
+    windowsIntegration: 'Windows Integration (Reversible HKCU)',
+    contextMenu: 'Context Menu',
+    contextMenuDesc: 'Add "Open in Navera" to folders & drives',
+    defaultExplorer: 'Default Explorer (Win+E)',
+    defaultExplorerDesc: 'Safe per-user override with instant restore',
+    floatingBar: 'Floating Navera Bar',
+    floatingBarDesc: 'Modular Liquid Glass top dock',
+    reindex: 'Re-index',
+    close: 'Close',
+    downloadInstall: 'Download & Install',
+    searchPlaceholder: 'Search NTFS files or calculate (e.g. 256 * 4)...',
+    upToDate: 'Navera is Up to Date',
+    updateAvailable: 'Update Available',
+  },
+  fa: {
+    ntfsSearch: 'جستجوی NTFS',
+    filterPlaceholder: 'فیلتر...',
+    paste: 'جای‌گذاری',
+    newFolder: 'پوشه جدید',
+    quickAccess: 'دسترسی سریع',
+    drives: 'درایوها · NTFS',
+    name: 'نام',
+    type: 'نوع',
+    modified: 'تاریخ تغییر',
+    size: 'اندازه',
+    selectToInspect: 'فایلی را برای پیش‌نمایش انتخاب کنید',
+    selectedCount: 'انتخاب‌شده',
+    open: 'باز کردن',
+    rename: 'تغییر نام',
+    cut: 'برش',
+    copy: 'کپی',
+    openInTerminal: 'باز کردن در ترمینال',
+    compressZip: 'فشرده‌سازی ZIP',
+    properties: 'ویژگی‌ها',
+    moveToTrash: 'انتقال به سطل بازیافت',
+    settings: 'تنظیمات',
+    reset: 'بازنشانی',
+    windowsIntegration: 'یکپارچه‌سازی ویندوز (قابل بازگشت HKCU)',
+    contextMenu: 'منوی راست‌کلیک',
+    contextMenuDesc: 'افزودن «Open in Navera» به پوشه‌ها و درایوها',
+    defaultExplorer: 'مرورگر فایل پیش‌فرض (Win+E)',
+    defaultExplorerDesc: 'جایگزینی ایمن سطح کاربر با بازگشت فوری',
+    floatingBar: 'نوار شناور Navera',
+    floatingBarDesc: 'نوار ابزار شیشه‌ای بالای صفحه',
+    reindex: 'ایندکس مجدد',
+    close: 'بستن',
+    downloadInstall: 'دانلود و نصب',
+    searchPlaceholder: 'جستجوی فایل‌های NTFS یا محاسبه (مثلاً 256 * 4)...',
+    upToDate: 'Navera به‌روز است',
+    updateAvailable: 'نسخه جدید موجود است',
+  },
+};
 
 interface TabItem {
   id: string;
@@ -149,6 +232,15 @@ function specialFolderIcon(id: string) {
 }
 
 export default function App() {
+  const [lang, setLang] = useState<Lang>(() => {
+    try {
+      return window.localStorage.getItem('navera-lang') === 'fa' ? 'fa' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const t = UI_STRINGS[lang];
+
   const [config, setConfig] = useState<NaveraConfig>(DEFAULT_CONFIG);
   const [specialFolders, setSpecialFolders] = useState<SpecialFolder[]>([]);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
@@ -159,11 +251,17 @@ export default function App() {
   const [listing, setListing] = useState<DirListing | null>(null);
   const [secondaryPath, setSecondaryPath] = useState('D:\\');
   const [secondaryListing, setSecondaryListing] = useState<DirListing | null>(null);
+  const [secondarySelected, setSecondarySelected] = useState<FileEntry | null>(null);
+  const [editingSecondaryPath, setEditingSecondaryPath] = useState(false);
+  const [secondaryPathDraft, setSecondaryPathDraft] = useState('');
+
   const [selected, setSelected] = useState<FileEntry | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [preview, setPreview] = useState<FilePreview | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [sortField, setSortField] = useState<SortField>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [showSidebar, setShowSidebar] = useState(true);
   const [showInspector, setShowInspector] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -171,11 +269,12 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResp, setSearchResp] = useState<SearchResponse | null>(null);
   const [indexStats, setIndexStats] = useState<IndexStats | null>(null);
+  const [hotkeyLabel, setHotkeyLabel] = useState('Alt+Space');
   const [reindexing, setReindexing] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [busyOp, setBusyOp] = useState<string | null>(null);
 
-  // Phase 1 interactive states
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -200,13 +299,27 @@ export default function App() {
 
   const toastTimer = useRef<number | null>(null);
   const refreshTimer = useRef<number | null>(null);
+  const saveConfigTimer = useRef<number | null>(null);
   const listReqIdRef = useRef(0);
   const searchReqIdRef = useRef(0);
+  const lastClickedIdxRef = useRef<number | null>(null);
+  const typeAheadRef = useRef<{ buf: string; timer: number | null }>({ buf: '', timer: null });
 
   const activeTab = useMemo(
-    () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
+    () => tabs.find((tab) => tab.id === activeTabId) ?? tabs[0],
     [tabs, activeTabId]
   );
+
+  // Sync document dir & lang for Persian/RTL support
+  useEffect(() => {
+    document.documentElement.dir = lang === 'fa' ? 'rtl' : 'ltr';
+    document.documentElement.lang = lang;
+    try {
+      window.localStorage.setItem('navera-lang', lang);
+    } catch {
+      // ignore storage errors
+    }
+  }, [lang]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -214,67 +327,78 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  const refreshActiveDir = useCallback(async (targetPath?: string) => {
+  const refreshActiveDir = useCallback(async (targetPath?: string): Promise<DirListing | null> => {
     const p = targetPath ?? activeTab?.path;
-    if (!p) return;
+    if (!p) return null;
     const reqId = ++listReqIdRef.current;
     try {
       const res = await listDir(p);
-      if (reqId !== listReqIdRef.current) return;
+      if (reqId !== listReqIdRef.current) return null;
       setListing(res);
-      setSelected((prev) =>
-        prev ? res.items.find((i) => i.path === prev.path) ?? res.items[0] ?? null : res.items[0] ?? null
-      );
+      // Do NOT auto-select the first item; preserve existing selection only if still present.
+      const validIds = new Set(res.items.map((i) => i.id));
+      setSelectedIds((prev) => {
+        const next = new Set<string>();
+        prev.forEach((id) => {
+          if (validIds.has(id)) next.add(id);
+        });
+        return next;
+      });
+      setSelected((prev) => (prev ? res.items.find((i) => i.path === prev.path) ?? null : null));
+      return res;
     } catch (err) {
-      if (reqId !== listReqIdRef.current) return;
+      if (reqId !== listReqIdRef.current) return null;
       notify(String(err));
+      return null;
     }
   }, [activeTab?.path, notify]);
 
-  // Apply live CSS variables for all 3 themes
+  // Apply live CSS variables for all 3 themes with guaranteed readable contrast
   useEffect(() => {
-    const t = config.theme;
-    const p: SurfacePrefs = config[t];
+    const theme = config.theme;
+    const p: SurfacePrefs = config[theme];
     const root = document.documentElement;
-    root.setAttribute('data-theme', t);
+    root.setAttribute('data-theme', theme);
 
     const frostFrac = p.frost / 100;
     const bezelFrac = p.bezel / 100;
     let frostBg: string;
     let panelBg: string;
 
-    if (t === 'liquid') {
-      frostBg = `rgba(255, 255, 255, ${+(frostFrac * 0.28).toFixed(3)})`;
-      panelBg = `rgba(255, 255, 255, ${+(frostFrac * 0.1).toFixed(3)})`;
-    } else if (t === 'carbon') {
-      frostBg = `rgba(15, 18, 25, ${+frostFrac.toFixed(3)})`;
-      panelBg = `rgba(11, 14, 20, ${+(frostFrac * 0.82).toFixed(3)})`;
+    if (theme === 'liquid') {
+      // Dark-frosted scrim guarantees >= 4.5:1 contrast for light text over white or black desktops.
+      const alpha = +(0.62 + frostFrac * 0.28).toFixed(3);
+      const panelAlpha = +(0.44 + frostFrac * 0.24).toFixed(3);
+      frostBg = `rgba(12, 16, 26, ${alpha})`;
+      panelBg = `rgba(10, 14, 22, ${panelAlpha})`;
+    } else if (theme === 'carbon') {
+      const alpha = +Math.max(0.78, frostFrac).toFixed(3);
+      frostBg = `rgba(15, 18, 25, ${alpha})`;
+      panelBg = `rgba(11, 14, 20, ${+(alpha * 0.88).toFixed(3)})`;
     } else {
-      frostBg = `rgba(255, 255, 255, ${+frostFrac.toFixed(3)})`;
-      panelBg = `rgba(244, 247, 251, ${+(frostFrac * 0.86).toFixed(3)})`;
+      const alpha = +Math.max(0.86, frostFrac).toFixed(3);
+      frostBg = `rgba(255, 255, 255, ${alpha})`;
+      panelBg = `rgba(244, 247, 251, ${+(alpha * 0.92).toFixed(3)})`;
     }
 
-    const disp = document.getElementById('lgDisplacement');
-    if (disp) disp.setAttribute('scale', String(p.refraction));
-
     const sat = (1.35 + (p.refraction / 40) * 0.55).toFixed(2);
-    const bri = (1.03 + (p.refraction / 40) * 0.12).toFixed(2);
-    const effBlur = p.blur > 0 ? p.blur : p.refraction > 0 ? Math.max(6, Math.round(p.refraction * 0.5)) : 0;
+    const bri = (1.02 + (p.refraction / 40) * 0.08).toFixed(2);
+    const effBlur = p.blur > 0 ? p.blur : p.refraction > 0 ? Math.max(8, Math.round(p.refraction * 0.6)) : 0;
     const backdrop = `blur(${effBlur}px) saturate(${sat}) brightness(${bri})`;
-    const webkitBackdrop = `blur(${Math.max(p.blur, p.refraction > 0 ? 8 : p.blur)}px) saturate(1.8) brightness(1.15) contrast(1.05)`;
+    const webkitBackdrop = `blur(${Math.max(p.blur, p.refraction > 0 ? 10 : p.blur)}px) saturate(1.6) brightness(1.06)`;
 
-    const rimPx = +(bezelFrac * 3).toFixed(2);
-    const rimAlpha = +bezelFrac.toFixed(2);
-    const innerGlow = Math.round(bezelFrac * 24);
-    const innerAlpha = +(bezelFrac * 0.4).toFixed(2);
-    const outline = t === 'light' ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.15)';
-    const spec = `rgba(255, 255, 255, ${t === 'light' ? Math.min(0.95, rimAlpha) : rimAlpha})`;
+    const rimPx = +(bezelFrac * 2.5).toFixed(2);
+    const rimAlpha = +(bezelFrac * 0.55).toFixed(2);
+    const innerGlow = Math.round(bezelFrac * 20);
+    const innerAlpha = +(bezelFrac * 0.25).toFixed(2);
+    const outline = theme === 'light' ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.18)';
+    const spec = `rgba(255, 255, 255, ${theme === 'light' ? Math.min(0.9, rimAlpha) : rimAlpha})`;
 
     const shadow = [
       `inset 0 0 0 1px ${outline}`,
       `inset ${rimPx}px ${rimPx}px 0 ${spec}`,
       `inset 0 0 ${innerGlow}px rgba(255, 255, 255, ${innerAlpha})`,
-      `0 8px 32px rgba(0, 0, 0, ${t === 'light' ? 0.14 : 0.25})`,
+      `0 10px 34px rgba(0, 0, 0, ${theme === 'light' ? 0.15 : 0.34})`,
     ].join(', ');
 
     root.style.setProperty('--lg-radius', `${p.radius}px`);
@@ -285,13 +409,15 @@ export default function App() {
     root.style.setProperty('--lg-shadow', shadow);
   }, [config]);
 
-  // Initial load: config, special folders, drives
+  // Initial load: config, special folders, drives, bar status, hotkey status
   useEffect(() => {
     loadConfig().then(setConfig).catch(() => {});
     getSpecialFolders().then(setSpecialFolders).catch(() => {});
     getIndexStats().then(setIndexStats).catch(() => {});
     getWindowsIntegration().then(setWinIntegration).catch(() => {});
     getShellStatus().then(setShellStatus).catch(() => {});
+    isBarOpen().then(setBarVisible).catch(() => {});
+    getHotkeyStatus().then(setHotkeyLabel).catch(() => {});
     Promise.all([listDrives(), getInitialPath()]).then(([d, cliPath]) => {
       setDrives(d);
       const start = cliPath || d[0]?.path || 'C:\\';
@@ -299,6 +425,12 @@ export default function App() {
       if (d.length > 1) setSecondaryPath(d[1].path);
     });
   }, []);
+
+  // Re-sync barVisible whenever Settings opens
+  useEffect(() => {
+    if (!showSettings) return;
+    isBarOpen().then(setBarVisible).catch(() => {});
+  }, [showSettings]);
 
   // Load directory & start live OS watcher whenever activeTab.path changes
   useEffect(() => {
@@ -329,8 +461,9 @@ export default function App() {
 
   useEffect(() => {
     if (viewMode !== 'dual') return;
-    listDir(secondaryPath).then(setSecondaryListing).catch(() => {});
-  }, [viewMode, secondaryPath]);
+    setSecondarySelected(null);
+    listDir(secondaryPath).then(setSecondaryListing).catch((err) => notify(String(err)));
+  }, [viewMode, secondaryPath, notify]);
 
   useEffect(() => {
     if (!selected) {
@@ -356,12 +489,14 @@ export default function App() {
       const res = await listDir(trimmed);
       if (reqId !== listReqIdRef.current) return;
       setListing(res);
-      setSelected(res.items[0] ?? null);
+      setSelected(null);
+      setSelectedIds(new Set());
+      lastClickedIdxRef.current = null;
       setTabs((prev) =>
-        prev.map((t) =>
-          t.id === activeTab.id
-            ? { ...t, path: res.path || trimmed, history: [...t.history.slice(0, t.histIdx + 1), res.path || trimmed], histIdx: t.histIdx + 1 }
-            : t
+        prev.map((tab) =>
+          tab.id === activeTab.id
+            ? { ...tab, path: res.path || trimmed, history: [...tab.history.slice(0, tab.histIdx + 1), res.path || trimmed], histIdx: tab.histIdx + 1 }
+            : tab
         )
       );
     } catch (err) {
@@ -387,6 +522,61 @@ export default function App() {
     };
   }, [navigateTo]);
 
+  const visibleItems = useMemo(() => {
+    const items = listing?.items ?? [];
+    const filtered = !filterText.trim()
+      ? items
+      : items.filter((i) => i.name.toLowerCase().includes(filterText.toLowerCase()));
+
+    return [...filtered].sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      let cmp = 0;
+      if (sortField === 'name') cmp = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      else if (sortField === 'fileType') cmp = a.fileType.localeCompare(b.fileType);
+      else if (sortField === 'sizeBytes') cmp = a.sizeBytes - b.sizeBytes;
+      else cmp = a.modifiedEpoch - b.modifiedEpoch;
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [listing, filterText, sortField, sortDir]);
+
+  const selectedEntries = useMemo(() => {
+    if (selectedIds.size > 0) {
+      const matched = visibleItems.filter((i) => selectedIds.has(i.id));
+      if (matched.length > 0) return matched;
+    }
+    return selected ? [selected] : [];
+  }, [visibleItems, selectedIds, selected]);
+
+  const selectSingle = useCallback((item: FileEntry, idx?: number) => {
+    setSelected(item);
+    setSelectedIds(new Set([item.id]));
+    if (typeof idx === 'number') lastClickedIdxRef.current = idx;
+  }, []);
+
+  const handleItemClick = useCallback((e: React.MouseEvent, item: FileEntry, idx: number) => {
+    if (e.shiftKey && lastClickedIdxRef.current !== null) {
+      const start = Math.min(lastClickedIdxRef.current, idx);
+      const end = Math.max(lastClickedIdxRef.current, idx);
+      const next = new Set<string>();
+      for (let i = start; i <= end; i++) {
+        if (visibleItems[i]) next.add(visibleItems[i].id);
+      }
+      setSelectedIds(next);
+      setSelected(item);
+    } else if (e.ctrlKey || e.metaKey) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(item.id)) next.delete(item.id);
+        else next.add(item.id);
+        return next;
+      });
+      setSelected(item);
+      lastClickedIdxRef.current = idx;
+    } else {
+      selectSingle(item, idx);
+    }
+  }, [visibleItems, selectSingle]);
+
   const startRename = useCallback((item: FileEntry) => {
     setRenamingPath(item.path);
     setRenameDraft(item.name);
@@ -407,22 +597,54 @@ export default function App() {
     }
   }, [renamingPath, renameDraft, refreshActiveDir, notify]);
 
-  const handlePaste = useCallback(async (destDir?: string) => {
-    if (!clipboard) return;
-    const target = destDir ?? activeTab.path;
+  const handleNewFolder = useCallback(async () => {
+    const existing = new Set((listing?.items ?? []).map((i) => i.name.toLowerCase()));
+    let candidate = 'New Folder';
+    let n = 2;
+    while (existing.has(candidate.toLowerCase()) && n < 1000) {
+      candidate = `New Folder (${n})`;
+      n++;
+    }
     try {
-      if (clipboard.mode === 'copy') {
-        await copyItem(clipboard.path, target);
-        notify(`Copied ${clipboard.name}`);
+      const createdPath = await createFolder(activeTab.path, candidate);
+      const updated = await refreshActiveDir();
+      const createdItem = updated?.items.find((i) => i.path === createdPath || i.name === candidate);
+      if (createdItem) {
+        selectSingle(createdItem);
+        startRename(createdItem);
       } else {
-        await moveItem(clipboard.path, target);
-        setClipboard(null);
-        notify(`Moved ${clipboard.name}`);
+        notify(`Created ${candidate}`);
       }
+    } catch (err) {
+      notify(String(err));
+    }
+  }, [listing?.items, activeTab?.path, refreshActiveDir, selectSingle, startRename, notify]);
+
+  const handlePaste = useCallback(async (destDir?: string) => {
+    if (!clipboard || clipboard.items.length === 0) return;
+    const target = destDir ?? activeTab.path;
+    const count = clipboard.items.length;
+    setBusyOp(`${clipboard.mode === 'copy' ? 'Copying' : 'Moving'} ${count} item${count > 1 ? 's' : ''}...`);
+    try {
+      for (const it of clipboard.items) {
+        if (clipboard.mode === 'copy') {
+          await copyItem(it.path, target);
+        } else {
+          await moveItem(it.path, target);
+        }
+      }
+      if (clipboard.mode === 'cut') setClipboard(null);
+      notify(
+        clipboard.mode === 'copy'
+          ? `Copied ${count === 1 ? clipboard.items[0].name : `${count} items`}`
+          : `Moved ${count === 1 ? clipboard.items[0].name : `${count} items`}`
+      );
       await refreshActiveDir();
       if (viewMode === 'dual') listDir(secondaryPath).then(setSecondaryListing).catch(() => {});
     } catch (err) {
       notify(String(err));
+    } finally {
+      setBusyOp(null);
     }
   }, [clipboard, activeTab?.path, refreshActiveDir, viewMode, secondaryPath, notify]);
 
@@ -452,17 +674,29 @@ export default function App() {
     }
   }, [refreshActiveDir, viewMode, secondaryPath, notify]);
 
-  const handleDelete = useCallback(async (item: FileEntry) => {
+  const handleDeleteItems = useCallback(async (items: FileEntry[]) => {
+    if (items.length === 0) return;
+    setBusyOp(`Moving ${items.length} item${items.length > 1 ? 's' : ''} to Recycle Bin...`);
     try {
-      await deleteToTrash(item.path);
+      for (const it of items) {
+        await deleteToTrash(it.path);
+      }
+      setSelected(null);
+      setSelectedIds(new Set());
       await refreshActiveDir();
-      notify(`Moved ${item.name} to Recycle Bin`);
+      notify(
+        items.length === 1
+          ? `Moved ${items[0].name} to Recycle Bin`
+          : `Moved ${items.length} items to Recycle Bin`
+      );
     } catch (err) {
       notify(String(err));
+    } finally {
+      setBusyOp(null);
     }
   }, [refreshActiveDir, notify]);
 
-  // Global keyboard shortcuts
+  // Global keyboard shortcuts with modal guards, text-selection Ctrl+C preservation, arrow nav & type-ahead
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -476,12 +710,73 @@ export default function App() {
       if (e.key === 'Escape') {
         setShowSearch(false);
         setShowSettings(false);
+        setUpdateInfo(null);
         setContextMenu(null);
         setRenamingPath(null);
         setEditingPath(false);
+        setEditingSecondaryPath(false);
         return;
       }
-      if (inInput) return;
+
+      const modalOpen =
+        showSettings ||
+        showSearch ||
+        Boolean(updateInfo) ||
+        Boolean(contextMenu) ||
+        Boolean(renamingPath) ||
+        editingPath ||
+        editingSecondaryPath;
+
+      if (inInput || modalOpen) return;
+
+      const keyLower = e.key.toLowerCase();
+
+      if ((e.ctrlKey || e.metaKey) && keyLower === 'a') {
+        e.preventDefault();
+        setSelectedIds(new Set(visibleItems.map((i) => i.id)));
+        if (visibleItems.length > 0 && !selected) setSelected(visibleItems[0]);
+        return;
+      }
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (visibleItems.length === 0) return;
+        e.preventDefault();
+        const curIdx = selected ? visibleItems.findIndex((i) => i.id === selected.id) : -1;
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? curIdx < 0 ? 0 : Math.min(visibleItems.length - 1, curIdx + 1)
+            : curIdx < 0 ? visibleItems.length - 1 : Math.max(0, curIdx - 1);
+        const nextItem = visibleItems[nextIdx];
+        if (!nextItem) return;
+        if (e.shiftKey) {
+          const anchor = lastClickedIdxRef.current ?? Math.max(0, curIdx);
+          lastClickedIdxRef.current = anchor;
+          const start = Math.min(anchor, nextIdx);
+          const end = Math.max(anchor, nextIdx);
+          const range = new Set<string>();
+          for (let i = start; i <= end; i++) {
+            if (visibleItems[i]) range.add(visibleItems[i].id);
+          }
+          setSelectedIds(range);
+          setSelected(nextItem);
+        } else {
+          selectSingle(nextItem, nextIdx);
+        }
+        return;
+      }
+
+      if (e.key === 'Enter' && selected) {
+        e.preventDefault();
+        if (selected.isDir) navigateTo(selected.path);
+        else openNative(selected.path);
+        return;
+      }
+
+      if (e.key === 'Backspace' && listing?.parent) {
+        e.preventDefault();
+        navigateTo(listing.parent);
+        return;
+      }
 
       if (e.key === 'F2' && selected) {
         e.preventDefault();
@@ -490,28 +785,77 @@ export default function App() {
         e.preventDefault();
         refreshActiveDir();
         notify('Refreshed');
-      } else if (e.key === 'Delete' && selected) {
+      } else if (e.key === 'Delete' && selectedEntries.length > 0) {
         e.preventDefault();
-        handleDelete(selected);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selected) {
+        handleDeleteItems(selectedEntries);
+      } else if ((e.ctrlKey || e.metaKey) && keyLower === 'c' && selectedEntries.length > 0) {
+        // Respect native browser text selection (e.g., copying preview text from Inspector)
+        if (window.getSelection()?.toString()) return;
         e.preventDefault();
-        setClipboard({ mode: 'copy', path: selected.path, name: selected.name });
-        notify(`Copied ${selected.name}`);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && selected) {
+        setClipboard({
+          mode: 'copy',
+          items: selectedEntries.map((i) => ({ path: i.path, name: i.name })),
+        });
+        notify(
+          selectedEntries.length === 1
+            ? `Copied ${selectedEntries[0].name}`
+            : `Copied ${selectedEntries.length} items`
+        );
+      } else if ((e.ctrlKey || e.metaKey) && keyLower === 'x' && selectedEntries.length > 0) {
         e.preventDefault();
-        setClipboard({ mode: 'cut', path: selected.path, name: selected.name });
-        notify(`Cut ${selected.name}`);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && clipboard) {
+        setClipboard({
+          mode: 'cut',
+          items: selectedEntries.map((i) => ({ path: i.path, name: i.name })),
+        });
+        notify(
+          selectedEntries.length === 1
+            ? `Cut ${selectedEntries[0].name}`
+            : `Cut ${selectedEntries.length} items`
+        );
+      } else if ((e.ctrlKey || e.metaKey) && keyLower === 'v' && clipboard) {
         e.preventDefault();
         handlePaste();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      } else if ((e.ctrlKey || e.metaKey) && keyLower === 'z') {
         e.preventDefault();
         handleUndo();
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && !/\s/.test(e.key)) {
+        // Type-ahead filename jump
+        const ta = typeAheadRef.current;
+        if (ta.timer) window.clearTimeout(ta.timer);
+        ta.buf = (ta.buf + e.key).toLowerCase();
+        ta.timer = window.setTimeout(() => {
+          ta.buf = '';
+        }, 700);
+        const idx = visibleItems.findIndex((i) => i.name.toLowerCase().startsWith(ta.buf));
+        if (idx >= 0) {
+          selectSingle(visibleItems[idx], idx);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selected, clipboard, startRename, refreshActiveDir, handleDelete, handlePaste, handleUndo, notify]);
+  }, [
+    showSettings,
+    showSearch,
+    updateInfo,
+    contextMenu,
+    renamingPath,
+    editingPath,
+    editingSecondaryPath,
+    visibleItems,
+    selected,
+    selectedEntries,
+    listing?.parent,
+    clipboard,
+    selectSingle,
+    navigateTo,
+    startRename,
+    refreshActiveDir,
+    handleDeleteItems,
+    handlePaste,
+    handleUndo,
+    notify,
+  ]);
 
   useEffect(() => {
     if (!showSearch) return;
@@ -526,13 +870,20 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [showSearch, searchQuery]);
 
+  const scheduleSaveConfig = useCallback((next: NaveraConfig) => {
+    if (saveConfigTimer.current) window.clearTimeout(saveConfigTimer.current);
+    saveConfigTimer.current = window.setTimeout(() => {
+      saveConfig(next).catch(() => {});
+    }, 250);
+  }, []);
+
   const updateSurface = (key: keyof SurfacePrefs, val: number) => {
     setConfig((prev) => {
       const next: NaveraConfig = {
         ...prev,
         [prev.theme]: { ...prev[prev.theme], [key]: val },
       };
-      saveConfig(next).catch(() => {});
+      scheduleSaveConfig(next);
       return next;
     });
   };
@@ -540,6 +891,17 @@ export default function App() {
   const setTheme = (theme: ThemeName) => {
     setConfig((prev) => {
       const next = { ...prev, theme };
+      saveConfig(next).catch(() => {});
+      return next;
+    });
+  };
+
+  const resetCurrentTheme = () => {
+    setConfig((prev) => {
+      const next: NaveraConfig = {
+        ...prev,
+        [prev.theme]: { ...DEFAULT_CONFIG[prev.theme] },
+      };
       saveConfig(next).catch(() => {});
       return next;
     });
@@ -554,23 +916,6 @@ export default function App() {
     }
   };
 
-  const visibleItems = useMemo(() => {
-    const items = listing?.items ?? [];
-    const filtered = !filterText.trim()
-      ? items
-      : items.filter((i) => i.name.toLowerCase().includes(filterText.toLowerCase()));
-
-    return [...filtered].sort((a, b) => {
-      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-      let cmp = 0;
-      if (sortField === 'name') cmp = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-      else if (sortField === 'fileType') cmp = a.fileType.localeCompare(b.fileType);
-      else if (sortField === 'sizeBytes') cmp = a.sizeBytes - b.sizeBytes;
-      else cmp = a.modifiedEpoch - b.modifiedEpoch;
-      return sortDir === 'asc' ? cmp : -cmp;
-    });
-  }, [listing, filterText, sortField, sortDir]);
-
   const handleDragStart = (e: React.DragEvent, item: FileEntry) => {
     e.dataTransfer.setData('application/x-navera-path', item.path);
     e.dataTransfer.setData('application/x-navera-name', item.name);
@@ -584,6 +929,7 @@ export default function App() {
     const srcPath = e.dataTransfer.getData('application/x-navera-path');
     const srcName = e.dataTransfer.getData('application/x-navera-name') || srcPath;
     if (!srcPath || srcPath === destDir) return;
+    setBusyOp(`${e.ctrlKey || e.metaKey ? 'Copying' : 'Moving'} ${srcName}...`);
     try {
       if (e.ctrlKey || e.metaKey) {
         await copyItem(srcPath, destDir);
@@ -596,33 +942,77 @@ export default function App() {
       if (viewMode === 'dual') listDir(secondaryPath).then(setSecondaryListing).catch(() => {});
     } catch (err) {
       notify(String(err));
+    } finally {
+      setBusyOp(null);
     }
   };
 
   const openContextMenu = (e: React.MouseEvent, item: FileEntry | null) => {
     e.preventDefault();
     e.stopPropagation();
-    if (item) setSelected(item);
+    if (item && !selectedIds.has(item.id)) {
+      selectSingle(item);
+    }
     const x = Math.min(e.clientX, window.innerWidth - 220);
     const y = Math.min(e.clientY, window.innerHeight - 310);
     setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), item });
   };
 
+  const transferPrimaryToSecondary = async (mode: 'copy' | 'move') => {
+    if (selectedEntries.length === 0) return;
+    setBusyOp(`${mode === 'copy' ? 'Copying' : 'Moving'} ${selectedEntries.length} item(s)...`);
+    try {
+      for (const it of selectedEntries) {
+        if (mode === 'copy') await copyItem(it.path, secondaryPath);
+        else await moveItem(it.path, secondaryPath);
+      }
+      if (mode === 'move') await refreshActiveDir();
+      listDir(secondaryPath).then(setSecondaryListing).catch(() => {});
+      notify(`${mode === 'copy' ? 'Copied' : 'Moved'} ${selectedEntries.length === 1 ? selectedEntries[0].name : `${selectedEntries.length} items`}`);
+    } catch (err) {
+      notify(String(err));
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const transferSecondaryToPrimary = async (mode: 'copy' | 'move') => {
+    if (!secondarySelected) return;
+    setBusyOp(`${mode === 'copy' ? 'Copying' : 'Moving'} ${secondarySelected.name}...`);
+    try {
+      if (mode === 'copy') await copyItem(secondarySelected.path, activeTab.path);
+      else await moveItem(secondarySelected.path, activeTab.path);
+      await refreshActiveDir();
+      if (mode === 'move') {
+        setSecondarySelected(null);
+        listDir(secondaryPath).then(setSecondaryListing).catch(() => {});
+      }
+      notify(`${mode === 'copy' ? 'Copied' : 'Moved'} ${secondarySelected.name}`);
+    } catch (err) {
+      notify(String(err));
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
   const activePrefs = config[config.theme];
   const sortArrow = (field: SortField) =>
     sortField === field ? (
-      sortDir === 'asc' ? <ArrowUp className="w-3 h-3 inline ml-1" /> : <ArrowDown className="w-3 h-3 inline ml-1" />
+      sortDir === 'asc' ? <ArrowUp className="w-3 h-3 inline ms-1" /> : <ArrowDown className="w-3 h-3 inline ms-1" />
     ) : null;
+
+  const isSelected = (item: FileEntry) => selectedIds.has(item.id) || selected?.id === item.id;
+  const isCut = (item: FileEntry) =>
+    clipboard?.mode === 'cut' && clipboard.items.some((c) => c.path === item.path);
 
   return (
     <div className="h-screen w-screen p-2 flex flex-col relative select-none bg-transparent">
-
       {/* Main Navera Window */}
       <main className="win-shell flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* Titlebar & Tabs */}
         <header className="flex items-center justify-between gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }} data-tauri-drag-region>
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <span className="font-semibold text-sm tracking-tight px-1" style={{ color: 'var(--accent)' }}>Navera</span>
+            <span className="font-semibold text-sm tracking-tight px-1 shrink-0" style={{ color: 'var(--accent)' }}>Navera</span>
             <div className="flex items-center gap-1 overflow-x-auto min-w-0">
               {tabs.map((tab) => {
                 const label = tab.path.split(/[\\/]/).filter(Boolean).pop() || tab.path;
@@ -631,23 +1021,24 @@ export default function App() {
                   <div
                     key={tab.id}
                     onClick={() => setActiveTabId(tab.id)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs cursor-pointer shrink-0"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs cursor-pointer shrink-0 nav-hover"
                     style={{
-                      background: active ? 'var(--surface-active)' : 'transparent',
+                      background: active ? 'var(--surface-active)' : undefined,
                       color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                     }}
                   >
                     <Folder className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                    <span>{label}</span>
+                    <span dir="auto">{label}</span>
                     {tabs.length > 1 && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          const next = tabs.filter((t) => t.id !== tab.id);
+                          const next = tabs.filter((tb) => tb.id !== tab.id);
                           setTabs(next);
                           if (activeTabId === tab.id) setActiveTabId(next[0].id);
                         }}
                         className="hover:opacity-80"
+                        aria-label={`Close tab ${label}`}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -663,8 +1054,9 @@ export default function App() {
                 setTabs((prev) => [...prev, { id, path: p, history: [p], histIdx: 0 }]);
                 setActiveTabId(id);
               }}
-              className="p-1 rounded-lg hover:bg-white/10"
+              className="p-1 rounded-lg nav-hover shrink-0"
               title="New Tab"
+              aria-label="New Tab"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -673,17 +1065,28 @@ export default function App() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={() => setShowSearch(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs nav-hover"
               style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
               title="NTFS Instant Search (Ctrl+K)"
             >
               <Zap className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-              <span>NTFS Search</span>
+              <span className="hidden sm:inline">{t.ntfsSearch}</span>
+            </button>
+            <button
+              onClick={() => setLang((l) => (l === 'en' ? 'fa' : 'en'))}
+              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs nav-hover"
+              style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+              title="Switch Language (EN / فارسی)"
+              aria-label="Switch language"
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>{lang === 'en' ? 'فا' : 'EN'}</span>
             </button>
             <button
               onClick={handleUndo}
-              className="p-1.5 rounded-lg hover:bg-white/10"
+              className="p-1.5 rounded-lg nav-hover"
               title="Undo Last Operation (Ctrl+Z)"
+              aria-label="Undo last operation"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
@@ -696,28 +1099,30 @@ export default function App() {
                   notify(String(err));
                 }
               }}
-              className="p-1.5 rounded-lg hover:bg-white/10"
+              className="p-1.5 rounded-lg nav-hover"
               title="Check for Updates"
+              aria-label="Check for updates"
             >
               <RefreshCw className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => setShowSettings((v) => !v)}
-              className="p-1.5 rounded-lg hover:bg-white/10"
+              className="p-1.5 rounded-lg nav-hover"
               style={{ color: showSettings ? 'var(--accent)' : 'var(--text-secondary)' }}
               title="Settings & Surface Customizer"
+              aria-label="Open settings"
             >
               <SlidersHorizontal className="w-4 h-4" />
             </button>
             {/* Frameless Window Controls */}
-            <div className="flex items-center gap-0.5 pl-1.5 ml-1" style={{ borderLeft: '1px solid var(--border)' }}>
-              <button onClick={() => winMinimize()} className="p-1.5 rounded-lg hover:bg-white/10" title="Minimize">
+            <div className="flex items-center gap-0.5 ps-1.5 ms-1" style={{ borderInlineStart: '1px solid var(--border)' }}>
+              <button onClick={() => winMinimize()} className="p-1.5 rounded-lg nav-hover" title="Minimize" aria-label="Minimize window">
                 <Minus className="w-3.5 h-3.5" />
               </button>
-              <button onClick={() => winToggleMaximize()} className="p-1.5 rounded-lg hover:bg-white/10" title="Maximize / Restore">
-                <Maximize2 className="w-3 h-3" />
+              <button onClick={() => winToggleMaximize()} className="p-1.5 rounded-lg nav-hover" title="Maximize / Restore" aria-label="Maximize or restore window">
+                <Maximize2 className="w-3.5 h-3.5" />
               </button>
-              <button onClick={() => winClose()} className="p-1.5 rounded-lg hover:bg-red-500/80 hover:text-white" title="Close">
+              <button onClick={() => winClose()} className="p-1.5 rounded-lg hover:bg-red-500/80 hover:text-white" title="Close" aria-label="Close window">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -725,21 +1130,31 @@ export default function App() {
         </header>
 
         {/* Toolbar */}
-        <div className="flex items-center justify-between gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
-          <div className="flex items-center gap-1 flex-1 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
+          <div className="flex items-center gap-1 flex-1 min-w-[220px]">
+            <button
+              onClick={() => setShowSidebar((v) => !v)}
+              className="p-1.5 rounded-lg nav-hover"
+              style={{ color: showSidebar ? 'var(--accent)' : undefined }}
+              title="Toggle Sidebar"
+              aria-label="Toggle Sidebar"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
             <button
               disabled={activeTab.histIdx <= 0}
               onClick={() =>
                 setTabs((prev) =>
-                  prev.map((t) =>
-                    t.id === activeTab.id && t.histIdx > 0
-                      ? { ...t, histIdx: t.histIdx - 1, path: t.history[t.histIdx - 1] }
-                      : t
+                  prev.map((tab) =>
+                    tab.id === activeTab.id && tab.histIdx > 0
+                      ? { ...tab, histIdx: tab.histIdx - 1, path: tab.history[tab.histIdx - 1] }
+                      : tab
                   )
                 )
               }
-              className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30"
+              className="p-1.5 rounded-lg nav-hover disabled:opacity-30"
               title="Back"
+              aria-label="Back"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
@@ -747,29 +1162,32 @@ export default function App() {
               disabled={activeTab.histIdx >= activeTab.history.length - 1}
               onClick={() =>
                 setTabs((prev) =>
-                  prev.map((t) =>
-                    t.id === activeTab.id && t.histIdx < t.history.length - 1
-                      ? { ...t, histIdx: t.histIdx + 1, path: t.history[t.histIdx + 1] }
-                      : t
+                  prev.map((tab) =>
+                    tab.id === activeTab.id && tab.histIdx < tab.history.length - 1
+                      ? { ...tab, histIdx: tab.histIdx + 1, path: tab.history[tab.histIdx + 1] }
+                      : tab
                   )
                 )
               }
-              className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30"
+              className="p-1.5 rounded-lg nav-hover disabled:opacity-30"
               title="Forward"
+              aria-label="Forward"
             >
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
               disabled={!listing?.parent}
               onClick={() => listing?.parent && navigateTo(listing.parent)}
-              className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30"
-              title="Up One Level"
+              className="p-1.5 rounded-lg nav-hover disabled:opacity-30"
+              title="Up One Level (Backspace)"
+              aria-label="Up one level"
             >
               <ArrowUp className="w-4 h-4" />
             </button>
             {editingPath ? (
               <input
                 autoFocus
+                dir="ltr"
                 value={pathDraft}
                 onChange={(e) => setPathDraft(e.target.value)}
                 onBlur={() => setEditingPath(false)}
@@ -783,6 +1201,7 @@ export default function App() {
                 }}
                 className="flex-1 min-w-0 px-3 py-1 rounded-lg text-xs font-mono outline-none"
                 style={{ background: 'var(--surface-active)', border: '1px solid var(--accent)' }}
+                aria-label="Path address input"
               />
             ) : (
               <div
@@ -790,6 +1209,7 @@ export default function App() {
                   setPathDraft(activeTab.path);
                   setEditingPath(true);
                 }}
+                dir="ltr"
                 className="flex-1 min-w-0 px-3 py-1 rounded-lg text-xs font-mono truncate cursor-text"
                 style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
                 title="Click to edit path"
@@ -800,62 +1220,61 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {selectedIds.size > 1 && (
+              <span className="px-2 py-0.5 rounded-lg text-xs font-medium" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
+                {selectedIds.size} {t.selectedCount}
+              </span>
+            )}
             <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />
+              <Search className="w-3.5 h-3.5 absolute start-2.5 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none" />
               <input
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
-                placeholder="Filter..."
-                className="pl-8 pr-2.5 py-1 rounded-lg text-xs w-36 outline-none"
+                placeholder={t.filterPlaceholder}
+                className="ps-8 pe-2.5 py-1 rounded-lg text-xs w-28 sm:w-36 outline-none"
                 style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+                aria-label="Filter current directory"
               />
             </div>
-            {clipboard && (
+            {clipboard && clipboard.items.length > 0 && (
               <button
                 onClick={() => handlePaste()}
                 className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs"
                 style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-                title={`Paste ${clipboard.name} (Ctrl+V)`}
+                title={`Paste (${clipboard.items.length}) (Ctrl+V)`}
               >
                 <Clipboard className="w-3.5 h-3.5" />
-                <span>Paste</span>
+                <span>{t.paste}</span>
               </button>
             )}
             <button
               onClick={() => openTerminal(activeTab.path).catch((e) => notify(String(e)))}
-              className="p-1.5 rounded-lg hover:bg-white/10"
+              className="p-1.5 rounded-lg nav-hover"
               style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
-              title="Open in Terminal"
+              title={t.openInTerminal}
+              aria-label={t.openInTerminal}
             >
               <Terminal className="w-3.5 h-3.5" />
             </button>
             <button
-              onClick={async () => {
-                const name = `New Folder ${Date.now().toString().slice(-3)}`;
-                try {
-                  await createFolder(activeTab.path, name);
-                  await refreshActiveDir();
-                  notify(`Created ${name}`);
-                } catch (err) {
-                  notify(String(err));
-                }
-              }}
+              onClick={handleNewFolder}
               className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-white"
               style={{ background: 'var(--accent)' }}
             >
               <FolderPlus className="w-3.5 h-3.5" />
-              <span>New</span>
+              <span>{t.newFolder}</span>
             </button>
             <div className="flex items-center p-0.5 rounded-lg" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-              <button onClick={() => setViewMode('list')} className="p-1 rounded" style={{ color: viewMode === 'list' ? 'var(--accent)' : undefined }} title="List View"><List className="w-3.5 h-3.5" /></button>
-              <button onClick={() => setViewMode('grid')} className="p-1 rounded" style={{ color: viewMode === 'grid' ? 'var(--accent)' : undefined }} title="Grid View"><LayoutGrid className="w-3.5 h-3.5" /></button>
-              <button onClick={() => setViewMode('dual')} className="p-1 rounded" style={{ color: viewMode === 'dual' ? 'var(--accent)' : undefined }} title="Dual-Pane View"><Columns2 className="w-3.5 h-3.5" /></button>
+              <button onClick={() => setViewMode('list')} className="p-1 rounded nav-hover" style={{ color: viewMode === 'list' ? 'var(--accent)' : undefined }} title="List View" aria-label="List View"><List className="w-3.5 h-3.5" /></button>
+              <button onClick={() => setViewMode('grid')} className="p-1 rounded nav-hover" style={{ color: viewMode === 'grid' ? 'var(--accent)' : undefined }} title="Grid View" aria-label="Grid View"><LayoutGrid className="w-3.5 h-3.5" /></button>
+              <button onClick={() => setViewMode('dual')} className="p-1 rounded nav-hover" style={{ color: viewMode === 'dual' ? 'var(--accent)' : undefined }} title="Dual-Pane View" aria-label="Dual-Pane View"><Columns2 className="w-3.5 h-3.5" /></button>
             </div>
             <button
               onClick={() => setShowInspector((v) => !v)}
-              className="p-1.5 rounded-lg"
+              className="p-1.5 rounded-lg nav-hover"
               style={{ background: 'var(--surface)', border: '1px solid var(--border)', color: showInspector ? 'var(--accent)' : undefined }}
               title="Toggle Inspector"
+              aria-label="Toggle Inspector"
             >
               <PanelRight className="w-4 h-4" />
             </button>
@@ -865,90 +1284,105 @@ export default function App() {
         {/* Workspace */}
         <div className="flex-1 flex min-h-0 overflow-hidden">
           {/* Sidebar */}
-          <aside className="sidebar-panel w-52 shrink-0 p-2.5 flex flex-col justify-between overflow-y-auto">
-            <div className="space-y-4">
-              {specialFolders.length > 0 && (
+          {showSidebar && (
+            <aside className="sidebar-panel w-48 lg:w-52 shrink-0 p-2.5 flex flex-col justify-between overflow-y-auto">
+              <div className="space-y-4">
+                {specialFolders.length > 0 && (
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-wider px-2 pb-1.5" style={{ color: 'var(--text-muted)' }}>{t.quickAccess}</div>
+                    <div className="space-y-0.5">
+                      {specialFolders.map((sf) => (
+                        <button
+                          key={sf.id}
+                          onClick={() => navigateTo(sf.path)}
+                          onDragOver={(e) => { e.preventDefault(); setDragOverPath(sf.path); }}
+                          onDragLeave={() => setDragOverPath(null)}
+                          onDrop={(e) => handleDropTo(e, sf.path)}
+                          className="w-full px-2 py-1.5 rounded-lg text-start text-xs flex items-center gap-2 nav-hover"
+                          style={{
+                            background: dragOverPath === sf.path ? 'var(--accent-soft)' : activeTab.path === sf.path ? 'var(--surface-active)' : undefined,
+                            outline: dragOverPath === sf.path ? '1px dashed var(--accent)' : 'none',
+                          }}
+                        >
+                          {specialFolderIcon(sf.id)}
+                          <span className="truncate font-medium" dir="auto">{sf.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div>
-                  <div className="text-[10px] font-semibold uppercase tracking-wider px-2 pb-1.5" style={{ color: 'var(--text-muted)' }}>Quick Access</div>
-                  <div className="space-y-0.5">
-                    {specialFolders.map((sf) => (
+                  <div className="text-[11px] font-semibold uppercase tracking-wider px-2 pb-1.5" style={{ color: 'var(--text-muted)' }}>{t.drives}</div>
+                  <div className="space-y-1.5">
+                    {drives.map((d) => (
                       <button
-                        key={sf.id}
-                        onClick={() => navigateTo(sf.path)}
-                        onDragOver={(e) => { e.preventDefault(); setDragOverPath(sf.path); }}
+                        key={d.path}
+                        onClick={() => navigateTo(d.path)}
+                        onDragOver={(e) => { e.preventDefault(); setDragOverPath(d.path); }}
                         onDragLeave={() => setDragOverPath(null)}
-                        onDrop={(e) => handleDropTo(e, sf.path)}
-                        className="w-full px-2 py-1.5 rounded-lg text-left text-xs flex items-center gap-2 hover:bg-white/10"
+                        onDrop={(e) => handleDropTo(e, d.path)}
+                        className="w-full p-2 rounded-lg text-start text-xs space-y-1 nav-hover"
                         style={{
-                          background: dragOverPath === sf.path ? 'var(--accent-soft)' : activeTab.path === sf.path ? 'var(--surface-active)' : 'transparent',
-                          outline: dragOverPath === sf.path ? '1px dashed var(--accent)' : 'none',
+                          background: dragOverPath === d.path ? 'var(--accent-soft)' : activeTab.path === d.path ? 'var(--surface-active)' : undefined,
+                          outline: dragOverPath === d.path ? '1px dashed var(--accent)' : 'none',
                         }}
                       >
-                        {specialFolderIcon(sf.id)}
-                        <span className="truncate font-medium">{sf.label}</span>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="flex items-center gap-1.5 font-medium truncate">
+                            <HardDrive className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                            <span className="truncate" dir="auto">{d.label}</span>
+                          </span>
+                          <span className="text-[11px] font-mono opacity-75 shrink-0">{d.usedPercent}%</span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--surface)' }}>
+                          <div className="h-full rounded-full" style={{ width: `${d.usedPercent}%`, background: 'var(--accent)' }} />
+                        </div>
                       </button>
                     ))}
                   </div>
                 </div>
-              )}
-
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider px-2 pb-1.5" style={{ color: 'var(--text-muted)' }}>Drives · NTFS</div>
-                <div className="space-y-1.5">
-                  {drives.map((d) => (
-                    <button
-                      key={d.path}
-                      onClick={() => navigateTo(d.path)}
-                      onDragOver={(e) => { e.preventDefault(); setDragOverPath(d.path); }}
-                      onDragLeave={() => setDragOverPath(null)}
-                      onDrop={(e) => handleDropTo(e, d.path)}
-                      className="w-full p-2 rounded-lg text-left text-xs space-y-1 hover:bg-white/10"
-                      style={{
-                        background: dragOverPath === d.path ? 'var(--accent-soft)' : activeTab.path === d.path ? 'var(--surface-active)' : 'transparent',
-                        outline: dragOverPath === d.path ? '1px dashed var(--accent)' : 'none',
-                      }}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5 font-medium truncate"><HardDrive className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} /><span className="truncate">{d.label}</span></span>
-                        <span className="text-[10px] font-mono opacity-70">{d.usedPercent}%</span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--surface)' }}>
-                        <div className="h-full rounded-full" style={{ width: `${d.usedPercent}%`, background: 'var(--accent)' }} />
-                      </div>
-                    </button>
-                  ))}
-                </div>
               </div>
-            </div>
-            <div className="p-2 rounded-xl text-[10px] font-mono" style={{ background: 'var(--surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
-              Navera v{CURRENT_VERSION} · Rust Win32
-            </div>
-          </aside>
+              <div className="p-2 rounded-xl text-[11px] font-mono" style={{ background: 'var(--surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+                Navera v{CURRENT_VERSION} · Rust Win32
+              </div>
+            </aside>
+          )}
 
           {/* Primary File List / Grid */}
           <section className="flex-1 flex min-w-0 overflow-hidden">
             <div
               className="flex-1 overflow-y-auto p-2.5"
+              role="listbox"
+              aria-multiselectable="true"
+              aria-label="Files and folders"
               onContextMenu={(e) => openContextMenu(e, null)}
+              onDragOver={(e) => { e.preventDefault(); setDragOverPath(activeTab.path); }}
+              onDragLeave={() => setDragOverPath(null)}
+              onDrop={(e) => handleDropTo(e, activeTab.path)}
+              style={{ outline: dragOverPath === activeTab.path ? '1px dashed var(--accent)' : 'none' }}
             >
               {viewMode === 'grid' ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-                  {visibleItems.map((item) => (
+                  {visibleItems.map((item, idx) => (
                     <div
                       key={item.id}
+                      role="option"
+                      tabIndex={0}
+                      aria-selected={isSelected(item)}
                       draggable
                       onDragStart={(e) => handleDragStart(e, item)}
-                      onDragOver={(e) => { if (item.isDir) { e.preventDefault(); setDragOverPath(item.path); } }}
+                      onDragOver={(e) => { if (item.isDir) { e.preventDefault(); e.stopPropagation(); setDragOverPath(item.path); } }}
                       onDragLeave={() => setDragOverPath(null)}
                       onDrop={(e) => { if (item.isDir) handleDropTo(e, item.path); }}
-                      onClick={() => setSelected(item)}
+                      onClick={(e) => handleItemClick(e, item, idx)}
                       onDoubleClick={() => (item.isDir ? navigateTo(item.path) : openNative(item.path))}
                       onContextMenu={(e) => openContextMenu(e, item)}
-                      className="p-3 rounded-xl cursor-pointer flex flex-col items-center text-center gap-2 hover:bg-white/10"
+                      className="p-3 rounded-xl cursor-pointer flex flex-col items-center text-center gap-2 nav-hover"
                       style={{
-                        background: dragOverPath === item.path ? 'var(--accent-soft)' : selected?.id === item.id ? 'var(--surface-active)' : 'transparent',
+                        background: dragOverPath === item.path ? 'var(--accent-soft)' : isSelected(item) ? 'var(--surface-active)' : undefined,
                         outline: dragOverPath === item.path ? '1px dashed var(--accent)' : 'none',
-                        opacity: clipboard?.mode === 'cut' && clipboard.path === item.path ? 0.5 : 1,
+                        opacity: isCut(item) ? 0.5 : 1,
                       }}
                     >
                       {item.isDir ? <Folder className="w-7 h-7" style={{ color: 'var(--accent)' }} /> : <FileCode2 className="w-7 h-7" style={{ color: 'var(--accent-2)' }} />}
@@ -967,7 +1401,7 @@ export default function App() {
                           style={{ background: 'var(--surface)', border: '1px solid var(--accent)' }}
                         />
                       ) : (
-                        <div className="text-xs font-medium truncate w-full">{item.name}</div>
+                        <div className="text-xs font-medium truncate w-full" dir="auto">{item.name}</div>
                       )}
                     </div>
                   ))}
@@ -975,31 +1409,34 @@ export default function App() {
               ) : (
                 <div className="space-y-0.5">
                   {/* Sortable Header */}
-                  <div className="grid grid-cols-12 gap-2 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)', borderBottom: '1px solid var(--border)' }}>
-                    <button onClick={() => toggleSort('name')} className="col-span-5 text-left hover:opacity-100">Name{sortArrow('name')}</button>
-                    <button onClick={() => toggleSort('fileType')} className="col-span-3 text-left hover:opacity-100">Type{sortArrow('fileType')}</button>
-                    <button onClick={() => toggleSort('modifiedEpoch')} className="col-span-2 text-left hover:opacity-100">Modified{sortArrow('modifiedEpoch')}</button>
-                    <button onClick={() => toggleSort('sizeBytes')} className="col-span-2 text-right hover:opacity-100">Size{sortArrow('sizeBytes')}</button>
+                  <div className="grid grid-cols-12 gap-2 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)', borderBottom: '1px solid var(--border)' }}>
+                    <button onClick={() => toggleSort('name')} className="col-span-8 lg:col-span-5 text-start hover:opacity-100">{t.name}{sortArrow('name')}</button>
+                    <button onClick={() => toggleSort('fileType')} className="hidden lg:block lg:col-span-3 text-start hover:opacity-100">{t.type}{sortArrow('fileType')}</button>
+                    <button onClick={() => toggleSort('modifiedEpoch')} className="col-span-2 text-start whitespace-nowrap hover:opacity-100">{t.modified}{sortArrow('modifiedEpoch')}</button>
+                    <button onClick={() => toggleSort('sizeBytes')} className="col-span-2 text-end whitespace-nowrap hover:opacity-100">{t.size}{sortArrow('sizeBytes')}</button>
                   </div>
-                  {visibleItems.map((item) => (
+                  {visibleItems.map((item, idx) => (
                     <div
                       key={item.id}
+                      role="option"
+                      tabIndex={0}
+                      aria-selected={isSelected(item)}
                       draggable
                       onDragStart={(e) => handleDragStart(e, item)}
-                      onDragOver={(e) => { if (item.isDir) { e.preventDefault(); setDragOverPath(item.path); } }}
+                      onDragOver={(e) => { if (item.isDir) { e.preventDefault(); e.stopPropagation(); setDragOverPath(item.path); } }}
                       onDragLeave={() => setDragOverPath(null)}
                       onDrop={(e) => { if (item.isDir) handleDropTo(e, item.path); }}
-                      onClick={() => setSelected(item)}
+                      onClick={(e) => handleItemClick(e, item, idx)}
                       onDoubleClick={() => (item.isDir ? navigateTo(item.path) : openNative(item.path))}
                       onContextMenu={(e) => openContextMenu(e, item)}
-                      className="grid grid-cols-12 gap-2 items-center px-3 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-white/10"
+                      className="grid grid-cols-12 gap-2 items-center px-3 py-1.5 rounded-lg text-xs cursor-pointer nav-hover"
                       style={{
-                        background: dragOverPath === item.path ? 'var(--accent-soft)' : selected?.id === item.id ? 'var(--surface-active)' : 'transparent',
+                        background: dragOverPath === item.path ? 'var(--accent-soft)' : isSelected(item) ? 'var(--surface-active)' : undefined,
                         outline: dragOverPath === item.path ? '1px dashed var(--accent)' : 'none',
-                        opacity: clipboard?.mode === 'cut' && clipboard.path === item.path ? 0.5 : 1,
+                        opacity: isCut(item) ? 0.5 : 1,
                       }}
                     >
-                      <div className="col-span-5 flex items-center gap-2 min-w-0">
+                      <div className="col-span-8 lg:col-span-5 flex items-center gap-2 min-w-0">
                         {item.isDir ? <Folder className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} /> : <FileText className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-2)' }} />}
                         {renamingPath === item.path ? (
                           <input
@@ -1016,12 +1453,12 @@ export default function App() {
                             style={{ background: 'var(--surface)', border: '1px solid var(--accent)' }}
                           />
                         ) : (
-                          <span className="truncate font-medium">{item.name}</span>
+                          <span className="truncate font-medium" dir="auto">{item.name}</span>
                         )}
                       </div>
-                      <div className="col-span-3 truncate text-[11px]" style={{ color: 'var(--text-secondary)' }}>{item.fileType}</div>
-                      <div className="col-span-2 truncate font-mono text-[10.5px]" style={{ color: 'var(--text-muted)' }}>{formatDate(item.modifiedEpoch)}</div>
-                      <div className="col-span-2 text-right font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>{formatBytes(item.sizeBytes)}</div>
+                      <div className="hidden lg:block lg:col-span-3 truncate text-xs" style={{ color: 'var(--text-secondary)' }}>{item.fileType}</div>
+                      <div className="col-span-2 truncate whitespace-nowrap font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>{formatDate(item.modifiedEpoch)}</div>
+                      <div className="col-span-2 text-end whitespace-nowrap font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>{formatBytes(item.sizeBytes)}</div>
                     </div>
                   ))}
                 </div>
@@ -1030,40 +1467,87 @@ export default function App() {
 
             {/* Dual-Pane Secondary Pane */}
             {viewMode === 'dual' && (
-              <div className="flex-1 flex flex-col min-w-0 overflow-hidden" style={{ borderLeft: '1px solid var(--border)' }}>
-                <div className="flex items-center justify-between gap-1 px-3 py-1.5 text-xs font-mono" style={{ borderBottom: '1px solid var(--border)' }}>
-                  <span className="truncate">{secondaryPath}</span>
+              <div className="flex-1 flex flex-col min-w-0 overflow-hidden" style={{ borderInlineStart: '1px solid var(--border)' }}>
+                <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 text-xs" style={{ borderBottom: '1px solid var(--border)' }}>
+                  <div className="flex items-center gap-1 min-w-0 flex-1">
+                    <button
+                      disabled={!secondaryListing?.parent}
+                      onClick={() => secondaryListing?.parent && setSecondaryPath(secondaryListing.parent)}
+                      className="p-1 rounded-lg nav-hover disabled:opacity-30 shrink-0"
+                      title="Up One Level"
+                      aria-label="Secondary pane up one level"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    {editingSecondaryPath ? (
+                      <input
+                        autoFocus
+                        dir="ltr"
+                        value={secondaryPathDraft}
+                        onChange={(e) => setSecondaryPathDraft(e.target.value)}
+                        onBlur={() => setEditingSecondaryPath(false)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            const next = secondaryPathDraft.trim();
+                            if (next) setSecondaryPath(next);
+                            setEditingSecondaryPath(false);
+                          } else if (e.key === 'Escape') {
+                            setEditingSecondaryPath(false);
+                          }
+                        }}
+                        className="flex-1 min-w-0 px-2 py-0.5 rounded text-xs font-mono outline-none"
+                        style={{ background: 'var(--surface-active)', border: '1px solid var(--accent)' }}
+                        aria-label="Secondary pane path input"
+                      />
+                    ) : (
+                      <div
+                        onClick={() => {
+                          setSecondaryPathDraft(secondaryPath);
+                          setEditingSecondaryPath(true);
+                        }}
+                        dir="ltr"
+                        className="flex-1 min-w-0 px-2 py-0.5 rounded font-mono truncate cursor-text"
+                        style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+                        title="Click to edit secondary path"
+                      >
+                        {secondaryPath}
+                      </div>
+                    )}
+                  </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
-                      onClick={async () => {
-                        if (!selected) return;
-                        try {
-                          await copyItem(selected.path, secondaryPath);
-                          listDir(secondaryPath).then(setSecondaryListing);
-                          notify(`Copied ${selected.name}`);
-                        } catch (err) {
-                          notify(String(err));
-                        }
-                      }}
-                      className="px-2 py-0.5 rounded text-[11px] font-sans"
+                      disabled={!secondarySelected}
+                      onClick={() => transferSecondaryToPrimary('copy')}
+                      className="px-2 py-0.5 rounded text-[11px] font-sans disabled:opacity-35"
                       style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                      title="Copy selected item from right pane to left pane"
+                    >
+                      ← Copy
+                    </button>
+                    <button
+                      disabled={!secondarySelected}
+                      onClick={() => transferSecondaryToPrimary('move')}
+                      className="px-2 py-0.5 rounded text-[11px] font-sans disabled:opacity-35 nav-hover"
+                      style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+                      title="Move selected item from right pane to left pane"
+                    >
+                      ← Move
+                    </button>
+                    <button
+                      disabled={selectedEntries.length === 0}
+                      onClick={() => transferPrimaryToSecondary('copy')}
+                      className="px-2 py-0.5 rounded text-[11px] font-sans disabled:opacity-35"
+                      style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                      title="Copy selected item(s) from left pane to right pane"
                     >
                       Copy →
                     </button>
                     <button
-                      onClick={async () => {
-                        if (!selected) return;
-                        try {
-                          await moveItem(selected.path, secondaryPath);
-                          await refreshActiveDir();
-                          listDir(secondaryPath).then(setSecondaryListing);
-                          notify(`Moved ${selected.name}`);
-                        } catch (err) {
-                          notify(String(err));
-                        }
-                      }}
-                      className="px-2 py-0.5 rounded text-[11px] font-sans"
+                      disabled={selectedEntries.length === 0}
+                      onClick={() => transferPrimaryToSecondary('move')}
+                      className="px-2 py-0.5 rounded text-[11px] font-sans disabled:opacity-35 nav-hover"
                       style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+                      title="Move selected item(s) from left pane to right pane"
                     >
                       Move →
                     </button>
@@ -1071,6 +1555,8 @@ export default function App() {
                 </div>
                 <div
                   className="flex-1 overflow-y-auto p-2 space-y-0.5"
+                  role="listbox"
+                  aria-label="Secondary pane files"
                   onDragOver={(e) => { e.preventDefault(); setDragOverPath(secondaryPath); }}
                   onDragLeave={() => setDragOverPath(null)}
                   onDrop={(e) => handleDropTo(e, secondaryPath)}
@@ -1079,11 +1565,23 @@ export default function App() {
                   {(secondaryListing?.items ?? []).map((item) => (
                     <div
                       key={item.id}
-                      onDoubleClick={() => item.isDir && setSecondaryPath(item.path)}
-                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-white/10"
+                      role="option"
+                      tabIndex={0}
+                      aria-selected={secondarySelected?.id === item.id}
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, item)}
+                      onClick={() => setSecondarySelected(item)}
+                      onDoubleClick={() => (item.isDir ? setSecondaryPath(item.path) : openNative(item.path))}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer nav-hover"
+                      style={{
+                        background: secondarySelected?.id === item.id ? 'var(--surface-active)' : undefined,
+                      }}
                     >
-                      <span className="truncate">{item.name}</span>
-                      <span className="font-mono text-[10px] opacity-65">{formatBytes(item.sizeBytes)}</span>
+                      <span className="flex items-center gap-2 min-w-0">
+                        {item.isDir ? <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} /> : <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-2)' }} />}
+                        <span className="truncate" dir="auto">{item.name}</span>
+                      </span>
+                      <span className="font-mono text-[11px] opacity-70 whitespace-nowrap">{formatBytes(item.sizeBytes)}</span>
                     </div>
                   ))}
                 </div>
@@ -1093,11 +1591,11 @@ export default function App() {
 
           {/* Inspector */}
           {showInspector && (
-            <aside className="inspector-panel w-72 shrink-0 p-3 flex flex-col overflow-hidden">
+            <aside className="inspector-panel w-64 lg:w-72 shrink-0 p-3 flex flex-col overflow-hidden">
               {selected ? (
                 <>
                   <div className="pb-3 mb-3" style={{ borderBottom: '1px solid var(--border)' }}>
-                    <div className="text-xs font-semibold truncate">{selected.name}</div>
+                    <div className="text-xs font-semibold truncate" dir="auto">{selected.name}</div>
                     <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{selected.fileType} · {formatBytes(selected.sizeBytes)}</div>
                   </div>
                   {preview?.previewKind === 'image' && preview.mime ? (
@@ -1109,43 +1607,46 @@ export default function App() {
                       />
                     </div>
                   ) : (
-                    <pre className="flex-1 p-2.5 rounded-xl text-[10.5px] font-mono overflow-auto whitespace-pre-wrap" style={{ background: 'var(--code-bg)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+                    <pre className="flex-1 p-2.5 rounded-xl text-xs font-mono overflow-auto whitespace-pre-wrap select-text" style={{ background: 'var(--code-bg)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
                       {preview?.content ?? 'Loading preview...'}
                     </pre>
                   )}
                   <div className="grid grid-cols-3 gap-1.5 pt-2.5">
                     <button
                       onClick={() => { navigator.clipboard?.writeText(selected.path); notify('Path copied'); }}
-                      className="flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px]"
+                      className="flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs nav-hover"
                       style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
                     >
                       <Copy className="w-3 h-3" /> Path
                     </button>
                     <button
                       onClick={async () => {
+                        setBusyOp(`Compressing ${selected.name}...`);
                         try {
                           await compressZip(selected.path, `${selected.path}.zip`);
                           await refreshActiveDir();
                           notify('ZIP created');
                         } catch (err) {
                           notify(String(err));
+                        } finally {
+                          setBusyOp(null);
                         }
                       }}
-                      className="flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px]"
+                      className="flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs"
                       style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
                     >
                       <Archive className="w-3 h-3" /> ZIP
                     </button>
                     <button
-                      onClick={() => handleDelete(selected)}
-                      className="flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px] bg-red-500/15 text-red-400"
+                      onClick={() => handleDeleteItems(selectedEntries)}
+                      className="flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs bg-red-500/15 text-red-400 hover:bg-red-500/25"
                     >
                       <Trash2 className="w-3 h-3" /> Trash
                     </button>
                   </div>
                 </>
               ) : (
-                <div className="m-auto text-xs opacity-60">Select a file to inspect</div>
+                <div className="m-auto text-xs opacity-70 text-center px-4">{t.selectToInspect}</div>
               )}
             </aside>
           )}
@@ -1168,10 +1669,10 @@ export default function App() {
                   if (it.isDir) navigateTo(it.path);
                   else openNative(it.path);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg nav-hover"
               >
                 <ExternalLink className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                <span>Open</span>
+                <span>{t.open}</span>
               </button>
               <button
                 onClick={() => {
@@ -1179,48 +1680,48 @@ export default function App() {
                   setContextMenu(null);
                   startRename(it);
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg nav-hover"
               >
-                <span className="flex items-center gap-2"><Pencil className="w-3.5 h-3.5" /> Rename</span>
-                <span className="text-[10px] opacity-55">F2</span>
+                <span className="flex items-center gap-2"><Pencil className="w-3.5 h-3.5" /> {t.rename}</span>
+                <span className="text-[11px] opacity-60">F2</span>
               </button>
               <button
                 onClick={() => {
-                  const it = contextMenu.item!;
+                  const targets = selectedEntries.length > 0 ? selectedEntries : [contextMenu.item!];
                   setContextMenu(null);
-                  setClipboard({ mode: 'cut', path: it.path, name: it.name });
-                  notify(`Cut ${it.name}`);
+                  setClipboard({ mode: 'cut', items: targets.map((i) => ({ path: i.path, name: i.name })) });
+                  notify(targets.length === 1 ? `Cut ${targets[0].name}` : `Cut ${targets.length} items`);
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg nav-hover"
               >
-                <span className="flex items-center gap-2"><Scissors className="w-3.5 h-3.5" /> Cut</span>
-                <span className="text-[10px] opacity-55">Ctrl+X</span>
+                <span className="flex items-center gap-2"><Scissors className="w-3.5 h-3.5" /> {t.cut}</span>
+                <span className="text-[11px] opacity-60">Ctrl+X</span>
               </button>
               <button
                 onClick={() => {
-                  const it = contextMenu.item!;
+                  const targets = selectedEntries.length > 0 ? selectedEntries : [contextMenu.item!];
                   setContextMenu(null);
-                  setClipboard({ mode: 'copy', path: it.path, name: it.name });
-                  notify(`Copied ${it.name}`);
+                  setClipboard({ mode: 'copy', items: targets.map((i) => ({ path: i.path, name: i.name })) });
+                  notify(targets.length === 1 ? `Copied ${targets[0].name}` : `Copied ${targets.length} items`);
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg nav-hover"
               >
-                <span className="flex items-center gap-2"><Copy className="w-3.5 h-3.5" /> Copy</span>
-                <span className="text-[10px] opacity-55">Ctrl+C</span>
+                <span className="flex items-center gap-2"><Copy className="w-3.5 h-3.5" /> {t.copy}</span>
+                <span className="text-[11px] opacity-60">Ctrl+C</span>
               </button>
             </>
           )}
-          {clipboard && (
+          {clipboard && clipboard.items.length > 0 && (
             <button
               onClick={() => {
                 const target = contextMenu.item?.isDir ? contextMenu.item.path : activeTab.path;
                 setContextMenu(null);
                 handlePaste(target);
               }}
-              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg nav-hover"
             >
-              <span className="flex items-center gap-2"><Clipboard className="w-3.5 h-3.5" /> Paste</span>
-              <span className="text-[10px] opacity-55">Ctrl+V</span>
+              <span className="flex items-center gap-2"><Clipboard className="w-3.5 h-3.5" /> {t.paste}</span>
+              <span className="text-[11px] opacity-60">Ctrl+V</span>
             </button>
           )}
           <button
@@ -1229,10 +1730,10 @@ export default function App() {
               setContextMenu(null);
               openTerminal(dir).catch((err) => notify(String(err)));
             }}
-            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg nav-hover"
           >
             <Terminal className="w-3.5 h-3.5" />
-            <span>Open in Terminal</span>
+            <span>{t.openInTerminal}</span>
           </button>
           {contextMenu.item && (
             <>
@@ -1240,18 +1741,21 @@ export default function App() {
                 onClick={async () => {
                   const it = contextMenu.item!;
                   setContextMenu(null);
+                  setBusyOp(`Compressing ${it.name}...`);
                   try {
                     await compressZip(it.path, `${it.path}.zip`);
                     await refreshActiveDir();
                     notify('ZIP created');
                   } catch (err) {
                     notify(String(err));
+                  } finally {
+                    setBusyOp(null);
                   }
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg nav-hover"
               >
                 <Archive className="w-3.5 h-3.5" />
-                <span>Compress to ZIP</span>
+                <span>{t.compressZip}</span>
               </button>
               <button
                 onClick={() => {
@@ -1259,21 +1763,21 @@ export default function App() {
                   setContextMenu(null);
                   showProperties(it.path).catch((err) => notify(String(err)));
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg nav-hover"
               >
                 <Info className="w-3.5 h-3.5" />
-                <span>Properties</span>
+                <span>{t.properties}</span>
               </button>
               <button
                 onClick={() => {
-                  const it = contextMenu.item!;
+                  const targets = selectedEntries.length > 0 ? selectedEntries : [contextMenu.item!];
                   setContextMenu(null);
-                  handleDelete(it);
+                  handleDeleteItems(targets);
                 }}
                 className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-red-400 hover:bg-red-500/15"
               >
-                <span className="flex items-center gap-2"><Trash2 className="w-3.5 h-3.5" /> Move to Recycle Bin</span>
-                <span className="text-[10px] opacity-65">Del</span>
+                <span className="flex items-center gap-2"><Trash2 className="w-3.5 h-3.5" /> {t.moveToTrash}</span>
+                <span className="text-[11px] opacity-65">Del</span>
               </button>
             </>
           )}
@@ -1282,33 +1786,33 @@ export default function App() {
 
       {/* Settings & Live Surface Customizer Drawer */}
       {showSettings && (
-        <div className="fixed top-14 right-4 bottom-6 z-40 w-80 glass-modal overflow-hidden flex flex-col">
+        <div className="fixed top-14 end-4 bottom-6 z-40 w-80 glass-modal overflow-hidden flex flex-col">
           <div className="flex items-center justify-between px-4 py-3" style={{ borderBottom: '1px solid var(--border)' }}>
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-sm">Settings</span>
+              <span className="font-semibold text-sm">{t.settings}</span>
               <button
-                onClick={() => setConfig((prev) => ({ ...prev, [prev.theme]: { ...DEFAULT_CONFIG[prev.theme] } }))}
-                className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px]"
+                onClick={resetCurrentTheme}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs nav-hover"
                 style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
               >
-                <RotateCcw className="w-3 h-3" /> Reset
+                <RotateCcw className="w-3 h-3" /> {t.reset}
               </button>
             </div>
-            <button onClick={() => setShowSettings(false)}><X className="w-4 h-4" /></button>
+            <button onClick={() => setShowSettings(false)} className="p-1 rounded-lg nav-hover" aria-label="Close settings"><X className="w-4 h-4" /></button>
           </div>
           <div className="p-4 space-y-4 text-xs overflow-y-auto">
             <div className="grid grid-cols-3 gap-1.5">
-              {(['carbon', 'liquid', 'light'] as ThemeName[]).map((t) => (
+              {(['carbon', 'liquid', 'light'] as ThemeName[]).map((th) => (
                 <button
-                  key={t}
-                  onClick={() => setTheme(t)}
-                  className="p-2 rounded-xl text-center font-medium capitalize"
+                  key={th}
+                  onClick={() => setTheme(th)}
+                  className="p-2 rounded-xl text-center font-medium nav-hover"
                   style={{
                     background: 'var(--surface)',
-                    border: `1px solid ${config.theme === t ? 'var(--accent)' : 'var(--border)'}`,
+                    border: `1px solid ${config.theme === th ? 'var(--accent)' : 'var(--border)'}`,
                   }}
                 >
-                  {t === 'liquid' ? 'Liquid Glass' : t === 'carbon' ? 'Carbon Rust' : 'Arctic Light'}
+                  {th === 'liquid' ? 'Liquid Glass' : th === 'carbon' ? 'Carbon Rust' : 'Arctic Light'}
                 </button>
               ))}
             </div>
@@ -1325,7 +1829,7 @@ export default function App() {
               <div key={key}>
                 <div className="flex justify-between mb-1">
                   <span className="font-semibold" style={{ color: 'var(--accent)' }}>{label}</span>
-                  <span className="font-mono text-[11px]">{activePrefs[key]}{unit}</span>
+                  <span className="font-mono text-xs">{activePrefs[key]}{unit}</span>
                 </div>
                 <input
                   type="range"
@@ -1334,18 +1838,19 @@ export default function App() {
                   value={activePrefs[key]}
                   onChange={(e) => updateSurface(key, Number(e.target.value))}
                   className="nav-slider"
+                  aria-label={label}
                 />
               </div>
             ))}
 
             <div className="pt-3 space-y-2.5" style={{ borderTop: '1px solid var(--border)' }}>
-              <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-                Windows Integration (Reversible HKCU)
+              <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                {t.windowsIntegration}
               </div>
               <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
                 <div>
-                  <div className="font-medium">Context Menu</div>
-                  <div className="text-[10.5px] opacity-65">Add "Open in Navera" to folders &amp; drives</div>
+                  <div className="font-medium">{t.contextMenu}</div>
+                  <div className="text-[11px] opacity-75">{t.contextMenuDesc}</div>
                 </div>
                 <input
                   type="checkbox"
@@ -1363,8 +1868,8 @@ export default function App() {
               </label>
               <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
                 <div>
-                  <div className="font-medium">Default Explorer (Win+E)</div>
-                  <div className="text-[10.5px] opacity-65">Safe per-user override with instant restore</div>
+                  <div className="font-medium">{t.defaultExplorer}</div>
+                  <div className="text-[11px] opacity-75">{t.defaultExplorerDesc}</div>
                 </div>
                 <input
                   type="checkbox"
@@ -1380,10 +1885,10 @@ export default function App() {
                   }}
                 />
               </label>
-                          <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+              <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
                 <div>
-                  <div className="font-medium">Floating Navera Bar</div>
-                  <div className="text-[10.5px] opacity-65">Modular Liquid Glass top dock</div>
+                  <div className="font-medium">{t.floatingBar}</div>
+                  <div className="text-[11px] opacity-75">{t.floatingBarDesc}</div>
                 </div>
                 <input
                   type="checkbox"
@@ -1398,7 +1903,7 @@ export default function App() {
               {shellStatus.shellReplaced && (
                 <div className="p-2.5 rounded-xl space-y-2" style={{ background: 'var(--surface)', border: '1px solid var(--accent)' }}>
                   <div className="font-medium text-xs">Legacy Shell Replacement Active</div>
-                  <div className="text-[10.5px] opacity-75 leading-snug">
+                  <div className="text-[11px] opacity-80 leading-snug">
                     Windows Explorer shell is currently overridden. Restore the default Windows taskbar &amp; desktop shell anytime:
                   </div>
                   <button
@@ -1411,7 +1916,7 @@ export default function App() {
                         notify(String(err));
                       }
                     }}
-                    className="w-full px-2 py-1.5 rounded-lg text-[11px] font-medium text-white"
+                    className="w-full px-2 py-1.5 rounded-lg text-xs font-medium text-white"
                     style={{ background: 'var(--accent)' }}
                   >
                     Restore Default Windows Shell
@@ -1433,10 +1938,11 @@ export default function App() {
                 autoFocus
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search NTFS files or calculate (e.g. 256 * 4)..."
+                placeholder={t.searchPlaceholder}
                 className="flex-1 bg-transparent outline-none text-sm"
+                aria-label="NTFS search input"
               />
-              {searchResp && <span className="font-mono text-[10px] opacity-70">{searchResp.elapsedMs.toFixed(1)} ms</span>}
+              {searchResp && <span className="font-mono text-xs opacity-75">{searchResp.elapsedMs.toFixed(1)} ms</span>}
             </div>
             <div className="max-h-72 overflow-y-auto p-2 space-y-1">
               {searchResp?.calcResult && (
@@ -1451,16 +1957,16 @@ export default function App() {
                     setShowSearch(false);
                     navigateTo(m.isDir ? m.path : m.parent);
                   }}
-                  className="flex items-center justify-between px-3 py-2 rounded-xl text-xs cursor-pointer hover:bg-white/10"
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs cursor-pointer nav-hover"
                 >
-                  <span className="truncate font-medium">{m.name}</span>
-                  <span className="font-mono text-[10px] opacity-60 truncate max-w-[220px]">{m.parent}</span>
+                  <span className="truncate font-medium" dir="auto">{m.name}</span>
+                  <span className="font-mono text-[11px] opacity-70 truncate max-w-[220px]" dir="ltr">{m.parent}</span>
                 </div>
               ))}
             </div>
-            <div className="flex items-center justify-between px-4 py-2 text-[10.5px]" style={{ borderTop: '1px solid var(--border)', color: 'var(--text-muted)' }}>
+            <div className="flex items-center justify-between px-4 py-2 text-xs" style={{ borderTop: '1px solid var(--border)', color: 'var(--text-muted)' }}>
               <div className="flex items-center gap-2">
-                <span className="px-1.5 py-0.5 rounded font-mono uppercase text-[9.5px]" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
+                <span className="px-1.5 py-0.5 rounded font-mono uppercase text-[11px]" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
                   {indexStats?.source === 'ntfs-mft' ? 'NTFS MFT' : indexStats?.source === 'walk-fallback' ? 'FOLDER SCAN' : indexStats?.source ?? 'INDEX'}
                 </span>
                 <span className="font-mono">{(indexStats?.totalIndexed ?? searchResp?.totalIndexed ?? 0).toLocaleString()} items</span>
@@ -1476,13 +1982,13 @@ export default function App() {
                       setReindexing(false);
                     }
                   }}
-                  className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-white/10 disabled:opacity-40"
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded nav-hover disabled:opacity-40"
                 >
-                  <RefreshCw className={`w-3 h-3 ${reindexing ? 'animate-spin' : ''}`} />
-                  <span>Re-index</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${reindexing ? 'animate-spin' : ''}`} />
+                  <span>{t.reindex}</span>
                 </button>
               </div>
-              <span className="font-mono text-[10px]">Global: Alt+Space · ext:rs</span>
+              <span className="font-mono text-[11px]">Global: {hotkeyLabel} · ext:rs</span>
             </div>
           </div>
         </div>
@@ -1494,16 +2000,16 @@ export default function App() {
           <div className="glass-modal w-full max-w-md p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h2 className="font-semibold text-sm">
-                {updateInfo.updateAvailable ? `Update Available: v${updateInfo.latestVersion}` : 'Navera is Up to Date'}
+                {updateInfo.updateAvailable ? `${t.updateAvailable}: v${updateInfo.latestVersion}` : t.upToDate}
               </h2>
-              <button onClick={() => setUpdateInfo(null)}><X className="w-4 h-4" /></button>
+              <button onClick={() => setUpdateInfo(null)} className="p-1 rounded-lg nav-hover" aria-label="Close update dialog"><X className="w-4 h-4" /></button>
             </div>
-            <div className="text-xs opacity-75">Current version: v{updateInfo.currentVersion}</div>
-            <pre className="p-3 rounded-xl text-[11px] font-mono max-h-48 overflow-auto whitespace-pre-wrap" style={{ background: 'var(--code-bg)', border: '1px solid var(--border)' }}>
+            <div className="text-xs opacity-80">Current version: v{updateInfo.currentVersion}</div>
+            <pre className="p-3 rounded-xl text-xs font-mono max-h-48 overflow-auto whitespace-pre-wrap" style={{ background: 'var(--code-bg)', border: '1px solid var(--border)' }}>
               {updateInfo.changelog}
             </pre>
             <div className="flex justify-end gap-2">
-              <button onClick={() => setUpdateInfo(null)} className="px-3 py-1.5 rounded-lg text-xs" style={{ background: 'var(--surface)' }}>Close</button>
+              <button onClick={() => setUpdateInfo(null)} className="px-3 py-1.5 rounded-lg text-xs nav-hover" style={{ background: 'var(--surface)' }}>{t.close}</button>
               {updateInfo.updateAvailable && updateInfo.setupDownloadUrl && (
                 <button
                   onClick={async () => {
@@ -1517,7 +2023,7 @@ export default function App() {
                   className="px-3 py-1.5 rounded-lg text-xs font-medium text-white"
                   style={{ background: 'var(--accent)' }}
                 >
-                  Download &amp; Install
+                  {t.downloadInstall}
                 </button>
               )}
             </div>
@@ -1525,8 +2031,15 @@ export default function App() {
         </div>
       )}
 
+      {busyOp && (
+        <div className="fixed bottom-4 start-4 z-50 px-3.5 py-2 rounded-xl text-xs font-medium glass-modal flex items-center gap-2">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--accent)' }} />
+          <span>{busyOp}</span>
+        </div>
+      )}
+
       {toast && (
-        <div className="fixed bottom-4 right-4 z-50 px-3.5 py-2 rounded-xl text-xs font-medium glass-modal">
+        <div className="fixed bottom-4 end-4 z-50 px-3.5 py-2 rounded-xl text-xs font-medium glass-modal">
           {toast}
         </div>
       )}

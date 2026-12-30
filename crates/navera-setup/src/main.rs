@@ -2,7 +2,7 @@
 
 use navera_installer_core::{
     default_install_dir, desktop_shortcut_exists, detect_setup_mode, free_disk_space_bytes,
-    is_autostart_enabled, parse_cli_args, read_installed_version, run_install, run_uninstall,
+    is_autostart_enabled, parse_cli_args, read_embedded_manifest, read_installed_version, run_install, run_uninstall,
     start_menu_shortcut_exists, CliArgs, InstallMode, InstallOptions, SetupMode, UninstallOptions,
 };
 use serde::Serialize;
@@ -48,7 +48,11 @@ fn build_context() -> SetupContext {
         })
         .unwrap_or_else(default_install_dir);
 
-    let required_bytes = 12 * 1024 * 1024;
+    let self_exe = current_exe_path();
+    let self_len = std::fs::metadata(&self_exe).map(|m| m.len()).unwrap_or(0);
+    let required_bytes = read_embedded_manifest(&self_exe)
+        .map(|m| m.entries.iter().map(|e| e.raw_len).sum::<u64>() + self_len)
+        .unwrap_or(12 * 1024 * 1024);
     let free_bytes = free_disk_space_bytes(&install_dir);
     let shell_st = navera_win32::get_shell_status();
     let integ_st = navera_win32::get_integration_status();

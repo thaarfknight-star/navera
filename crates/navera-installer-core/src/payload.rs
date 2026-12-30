@@ -125,3 +125,31 @@ pub fn extract_embedded(
 
     Ok(manifest)
 }
+
+
+/// Reads the embedded `PayloadManifest` trailer without extracting files,
+/// so the installer UI can display the exact required disk space.
+pub fn read_embedded_manifest(self_exe: &Path) -> Result<PayloadManifest, String> {
+    let mut f = File::open(self_exe).map_err(|e| e.to_string())?;
+    let total_len = f.metadata().map_err(|e| e.to_string())?.len();
+    let trailer_size = 8 + 8 + PAYLOAD_MAGIC.len() as u64;
+    if total_len < trailer_size {
+        return Err("Executable has no embedded Navera payload".into());
+    }
+    f.seek(SeekFrom::End(-(trailer_size as i64)))
+        .map_err(|e| e.to_string())?;
+    let mut trailer = vec![0u8; trailer_size as usize];
+    f.read_exact(&mut trailer).map_err(|e| e.to_string())?;
+    if &trailer[16..] != PAYLOAD_MAGIC {
+        return Err("No embedded Navera payload marker found".into());
+    }
+    let manifest_len = u64::from_le_bytes(trailer[8..16].try_into().unwrap());
+    let manifest_offset = total_len
+        .checked_sub(trailer_size + manifest_len)
+        .ok_or_else(|| "Invalid embedded manifest offset".to_string())?;
+    f.seek(SeekFrom::Start(manifest_offset))
+        .map_err(|e| e.to_string())?;
+    let mut manifest_buf = vec![0u8; manifest_len as usize];
+    f.read_exact(&mut manifest_buf).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&manifest_buf).map_err(|e| format!("Corrupt manifest: {e}"))
+}

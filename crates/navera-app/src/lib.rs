@@ -11,7 +11,7 @@ use navera_win32::{
     enable_shell_replacement, get_integration_status, get_shell_status, load_config,
     open_in_terminal, open_native, parse_initial_dir_arg, restore_windows_shell, save_config,
     set_context_menu_enabled, set_default_explorer_enabled, show_properties,
-    start_global_hotkey_listener, trim_working_set, NaveraConfig, ShellReplacementStatus,
+    start_global_hotkey_listener, NaveraConfig, ShellReplacementStatus,
     WindowsIntegrationStatus,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -52,6 +52,7 @@ fn ensure_main_window(app: &AppHandle) {
         .center()
         .build()
     {
+        apply_native_vibrancy(&win, &load_config().theme);
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -59,10 +60,34 @@ fn ensure_main_window(app: &AppHandle) {
 
 /// Lazy-creates the Alt+Space Quick Launcher on demand and destroys it when dismissed
 /// so idle RAM never pays for an unused WebView2 instance.
+
+/// Applies native Windows 11 Acrylic/Mica (with Windows 10 blur fallback) for Liquid Glass,
+/// and clears native backdrop effects for solid Carbon Rust / Arctic Light themes.
+fn apply_native_vibrancy(window: &tauri::WebviewWindow, theme: &str) {
+    #[cfg(windows)]
+    {
+        if theme == "liquid" {
+            let _ = window_vibrancy::clear_mica(window);
+            if window_vibrancy::apply_acrylic(window, Some((14, 18, 28, 175))).is_err()
+                && window_vibrancy::apply_mica(window, Some(true)).is_err()
+            {
+                let _ = window_vibrancy::apply_blur(window, Some((14, 18, 28, 195)));
+            }
+        } else {
+            let _ = window_vibrancy::clear_acrylic(window);
+            let _ = window_vibrancy::clear_mica(window);
+            let _ = window_vibrancy::clear_blur(window);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, theme);
+    }
+}
+
 fn toggle_launcher_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("launcher") {
         let _ = win.close();
-        let _ = trim_working_set();
         return;
     }
     if let Ok(win) = WebviewWindowBuilder::new(
@@ -81,6 +106,7 @@ fn toggle_launcher_window(app: &AppHandle) {
     .center()
     .build()
     {
+        apply_native_vibrancy(&win, &load_config().theme);
         let _ = win.show();
         let _ = win.set_focus();
         let _ = app.emit("navera-launcher-shown", ());
@@ -108,6 +134,7 @@ fn open_bar_window(app: &AppHandle) -> bool {
     .resizable(false)
     .build()
     {
+        apply_native_vibrancy(&win, &load_config().theme);
         let _ = win.show();
         let _ = app.emit("navera-bar-shown", ());
         return true;
@@ -177,8 +204,8 @@ async fn cmd_restore_windows_shell() -> Result<ShellReplacementStatus, String> {
 }
 
 #[tauri::command]
-fn cmd_trim_memory() -> bool {
-    trim_working_set()
+fn cmd_is_bar_open(app: AppHandle) -> bool {
+    app.get_webview_window("bar").is_some()
 }
 
 #[tauri::command]
@@ -350,7 +377,6 @@ async fn cmd_index_root(state: State<'_, AppState>, root: String) -> Result<usiz
         let mut idx = index.lock().map_err(|e| e.to_string())?;
         let n = idx.index_directory(Path::new(&root), 25_000);
         idx.shrink_to_fit();
-        let _ = trim_working_set();
         Ok(n)
     })
     .await
@@ -372,7 +398,6 @@ async fn cmd_index_all_drives(state: State<'_, AppState>) -> Result<IndexStats, 
         let stats = temp.stats();
         let mut idx = index.lock().map_err(|e| e.to_string())?;
         *idx = temp;
-        let _ = trim_working_set();
         Ok(stats)
     })
     .await
@@ -453,8 +478,15 @@ fn cmd_load_config() -> NaveraConfig {
 }
 
 #[tauri::command]
-fn cmd_save_config(cfg: NaveraConfig) -> Result<(), String> {
-    save_config(&cfg)
+fn cmd_save_config(app: AppHandle, cfg: NaveraConfig) -> Result<(), String> {
+    save_config(&cfg)?;
+    for label in ["main", "bar", "launcher"] {
+        if let Some(w) = app.get_webview_window(label) {
+            apply_native_vibrancy(&w, &cfg.theme);
+        }
+    }
+    let _ = app.emit("navera-theme-changed", &cfg);
+    Ok(())
 }
 
 #[tauri::command]
@@ -483,9 +515,7 @@ async fn cmd_download_and_run_update(
 
 #[tauri::command]
 fn cmd_win_minimize(window: Window) -> Result<(), String> {
-    let res = window.minimize().map_err(|e| e.to_string());
-    let _ = trim_working_set();
-    res
+    window.minimize().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -579,6 +609,9 @@ pub fn run() {
             }
             let _ = tray_builder.build(app);
 
+            if let Some(main_win) = app.get_webview_window("main") {
+                apply_native_vibrancy(&main_win, &load_config().theme);
+            }
             if shell_mode {
                 let _ = open_bar_window(app.handle());
             }
@@ -618,8 +651,7 @@ pub fn run() {
                 if let Ok(mut guard) = startup_index.lock() {
                     *guard = temp;
                 }
-                let _ = trim_working_set();
-                let _ = bg_handle.emit("navera-index-ready", stats);
+                        let _ = bg_handle.emit("navera-index-ready", stats);
             });
 
             Ok(())
@@ -632,7 +664,7 @@ pub fn run() {
             cmd_get_shell_status,
             cmd_enable_shell_replacement,
             cmd_restore_windows_shell,
-            cmd_trim_memory,
+            cmd_is_bar_open,
             cmd_get_special_folders,
             cmd_list_drives,
             cmd_list_dir,

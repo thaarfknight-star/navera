@@ -14,7 +14,7 @@ pub use engine::{
     validate_and_normalize_install_dir, InstallManifest, InstallMode, InstallOptions,
     ProgressEvent, UninstallOptions, INSTALL_MANIFEST_FILE,
 };
-pub use payload::{extract_embedded, pack_files, PayloadEntry, PayloadManifest, PAYLOAD_MAGIC};
+pub use payload::{extract_embedded, pack_files, read_embedded_manifest, PayloadEntry, PayloadManifest, PAYLOAD_MAGIC};
 pub use process::{free_disk_space_bytes, stop_running_navera};
 pub use registry::{is_autostart_enabled, read_installed_version};
 pub use shortcuts::{desktop_shortcut_exists, start_menu_shortcut_exists};
