@@ -2049,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "navera-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "navera-fs",
  "navera-installer-core",
@@ -2065,7 +2065,7 @@ dependencies = [
 
 [[package]]
 name = "navera-fs"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -2078,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "navera-installer-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "minisign-verify",
  "navera-win32",
@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "navera-mft"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "walkdir",
@@ -2101,7 +2101,7 @@ dependencies = [
 
 [[package]]
 name = "navera-setup"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "navera-installer-core",
  "navera-win32",
@@ -2114,7 +2114,7 @@ dependencies = [
 
 [[package]]
 name = "navera-win32"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",

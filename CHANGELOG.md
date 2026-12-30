@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1] - 2026-12-30
+
+### Changed & Fixed
+- **Classic Transparent Liquid Glass (`v0.1.1` Look)**: Removed `window-vibrancy` Acrylic/Mica backdrop tint and dark scrim; restored exact `v0.1.1` transparent Liquid Glass defaults (`radius: 28, frost: 0, blur: 0, refraction: 14, bezel: 50`) across the main window, Navera Bar, and Quick Launcher.
+- **All-Drive & Network-Drive Search**: Expanded `list_drives()` to include fixed, removable, mapped network (`DRIVE_REMOTE`), and RAM drives; reduced search excludes to only `$Recycle.Bin` and `System Volume Information`; switched background indexing to incremental drive-by-drive merging so local drives become searchable immediately while network drives finish indexing right after.
+- **No System Tray**: Removed `tray-icon` and `TrayIconBuilder` completely; closing the main window now exits cleanly (`app.exit(0)`) with no duplicate or residual tray icons.
+- **Native Window Move & Resize**: Enabled `resizable: true` with 8 invisible edge/corner resize handles (`start_resize_dragging`), titlebar drag (`start_dragging`), and titlebar double-click maximize/restore.
+
 ## [0.2.0] - 2026-12-30
 
 ### Security & Data Safety (Phase 1)
