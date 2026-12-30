@@ -1,8 +1,12 @@
 pub mod integration;
+pub mod shell_replace;
 
 pub use integration::{
     get_integration_status, parse_initial_dir_arg, set_context_menu_enabled,
     set_default_explorer_enabled, uninstall_all_integrations, WindowsIntegrationStatus,
+};
+pub use shell_replace::{
+    enable_shell_replacement, get_shell_status, restore_windows_shell, ShellReplacementStatus,
 };
 
 use serde::{Deserialize, Serialize};
@@ -70,6 +74,23 @@ pub fn save_config(cfg: &NaveraConfig) -> Result<(), String> {
     }
     let body = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     fs::write(p, body).map_err(|e| e.to_string())
+}
+
+/// Immediately asks Windows to trim the current process's RAM working set,
+/// significantly lowering idle memory footprint for Navera & its WebView2 host.
+pub fn trim_working_set() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        unsafe {
+            let proc = GetCurrentProcess();
+            SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX).is_ok()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 pub fn open_native(path: &str) -> Result<(), String> {

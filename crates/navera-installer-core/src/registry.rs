@@ -12,9 +12,58 @@ const CTX_DRIVE_KEY: &str = r"Software\Classes\Drive\shell\OpenInNavera";
 #[cfg(windows)]
 const DEFAULT_FOLDER_CMD_KEY: &str = r"Software\Classes\Folder\shell\open\command";
 #[cfg(windows)]
+const RUN_HKCU: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
 const BACKUP_VALUE_NAME: &str = "NaveraPreviousCommand";
 #[cfg(windows)]
 const MARKER_VALUE_NAME: &str = "NaveraManaged";
+
+/// Reads currently installed Navera `(version, install_dir)` from HKCU Uninstall registry.
+pub fn read_installed_version() -> Option<(String, String)> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+        use winreg::RegKey;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let key = hkcu.open_subkey_with_flags(UNINSTALL_REG_SUBKEY, KEY_READ).ok()?;
+        let ver: String = key.get_value("DisplayVersion").ok()?;
+        let dir: String = key.get_value("InstallLocation").unwrap_or_default();
+        Some((ver, dir))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+pub fn set_autostart_entry(app_exe: &Path, enabled: bool, shell_mode: bool) {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+        use winreg::RegKey;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if enabled {
+            if let Ok((key, _)) = hkcu.create_subkey(RUN_HKCU) {
+                let exe = app_exe.to_string_lossy().to_string();
+                let cmd = if shell_mode {
+                    format!(r#""{exe}" --shell"#)
+                } else {
+                    format!(r#""{exe}""#)
+                };
+                let _ = key.set_value("Navera", &cmd);
+            }
+        } else if let Ok(key) = hkcu.open_subkey_with_flags(RUN_HKCU, KEY_READ | KEY_WRITE) {
+            let _ = key.delete_value("Navera");
+            let _ = key.delete_value("NaveraShell");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app_exe, enabled, shell_mode);
+    }
+}
 
 pub fn register_uninstall_entry(
     install_dir: &Path,
@@ -146,6 +195,10 @@ pub fn remove_explorer_integration() {
                     let _ = hkcu.delete_subkey_all(DEFAULT_FOLDER_CMD_KEY);
                 }
             }
+        }
+        if let Ok(key) = hkcu.open_subkey_with_flags(RUN_HKCU, KEY_READ | KEY_WRITE) {
+            let _ = key.delete_value("Navera");
+            let _ = key.delete_value("NaveraShell");
         }
     }
 }

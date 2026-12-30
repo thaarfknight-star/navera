@@ -7,6 +7,7 @@ import type {
   SearchResponse,
   SpecialFolder,
   UpdateInfo,
+  ShellReplacementStatus,
   WindowsIntegrationStatus,
 } from './types';
 import { CURRENT_VERSION } from './releaseNotes';
@@ -289,4 +290,58 @@ export async function hideBar(): Promise<void> {
 
 export async function focusMain(): Promise<void> {
   if (isTauri()) return tauriInvoke<void>('cmd_focus_main');
+}
+
+export async function getShellStatus(): Promise<ShellReplacementStatus> {
+  if (isTauri()) return tauriInvoke<ShellReplacementStatus>('cmd_get_shell_status');
+  return {
+    shellReplaced: false,
+    wsearchDisabled: false,
+    autostartEnabled: false,
+    explorerRunning: true,
+    backupExists: false,
+    statusNote: 'Standard Windows Explorer shell is active.',
+  };
+}
+
+export async function enableShellReplacement(
+  disableWsearch: boolean,
+  stopExplorerNow: boolean
+): Promise<ShellReplacementStatus> {
+  if (isTauri()) {
+    return tauriInvoke<ShellReplacementStatus>('cmd_enable_shell_replacement', {
+      disableWsearch,
+      stopExplorerNow,
+    });
+  }
+  return {
+    shellReplaced: true,
+    wsearchDisabled: disableWsearch,
+    autostartEnabled: true,
+    explorerRunning: !stopExplorerNow,
+    backupExists: true,
+    statusNote: 'Navera Shell configured (demo).',
+  };
+}
+
+export async function restoreWindowsShell(): Promise<ShellReplacementStatus> {
+  if (isTauri()) return tauriInvoke<ShellReplacementStatus>('cmd_restore_windows_shell');
+  return {
+    shellReplaced: false,
+    wsearchDisabled: false,
+    autostartEnabled: false,
+    explorerRunning: true,
+    backupExists: false,
+    statusNote: 'Restored standard Windows Explorer shell.',
+  };
+}
+
+export async function trimMemory(): Promise<boolean> {
+  if (isTauri()) return tauriInvoke<boolean>('cmd_trim_memory');
+  return true;
+}
+
+export async function downloadAndRunUpdate(url: string): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>('cmd_download_and_run_update', { url });
+  window.open(url, '_blank');
 }

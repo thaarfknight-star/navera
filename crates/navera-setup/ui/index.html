@@ -1,216 +1,134 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" dir="ltr">
 <head>
   <meta charset="UTF-8" />
   <title>Navera Setup</title>
-  <style>
-    * { box-sizing: border-box; font-family: 'Segoe UI', Inter, sans-serif; }
-    body {
-      margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
-      background: transparent; color: #f8fafc; overflow: hidden; user-select: none;
-    }
-    .card {
-      width: 100%; height: 100%; padding: 26px 28px; border-radius: 24px;
-      background: linear-gradient(145deg, rgba(13, 17, 26, 0.95), rgba(18, 24, 38, 0.93));
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: inset 1.5px 1.5px 0 rgba(255,255,255,0.28), 0 18px 48px rgba(0,0,0,0.55);
-      display: flex; flex-direction: column; justify-content: space-between;
-    }
-    .header { display: flex; align-items: center; justify-content: space-between; }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .badge { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: rgba(232,106,51,0.18); color: #fb923c; font-weight: 600; }
-    .title { font-size: 20px; font-weight: 700; margin: 0; }
-    .sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
-    .section-label { font-size: 11px; color: #94a3b8; margin-bottom: 6px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
-    .field { margin-top: 14px; }
-    .row { display: flex; gap: 8px; }
-    input[type="text"] {
-      flex: 1; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(148,163,184,0.22);
-      background: rgba(255,255,255,0.06); color: #f8fafc; font-size: 12px; outline: none;
-    }
-    .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .mode-opt {
-      padding: 11px 12px; border-radius: 12px; cursor: pointer;
-      background: rgba(255,255,255,0.04); border: 1px solid rgba(148,163,184,0.2);
-      transition: border-color 0.15s, background 0.15s;
-      display: flex; flex-direction: column; gap: 4px;
-    }
-    .mode-opt.active {
-      background: rgba(232,106,51,0.12);
-      border-color: #e86a33;
-    }
-    .mode-opt-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: #f8fafc; }
-    .mode-opt-desc { font-size: 11px; color: #94a3b8; line-height: 1.38; padding-left: 21px; }
-    .mode-opt input[type="radio"] { accent-color: #e86a33; margin: 0; }
-    button {
-      border: none; border-radius: 10px; padding: 9px 16px; font-size: 12px; font-weight: 600;
-      cursor: pointer; transition: opacity 0.15s;
-    }
-    button:hover { opacity: 0.9; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    .btn-primary { background: #e86a33; color: #fff; }
-    .btn-danger { background: #ef4444; color: #fff; }
-    .btn-ghost { background: rgba(255,255,255,0.08); color: #e2e8f0; }
-    .checks { display: flex; flex-direction: column; gap: 7px; margin-top: 12px; font-size: 12px; color: #cbd5e1; }
-    .checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-    .checks input[type="checkbox"] { accent-color: #e86a33; }
-    .progress-wrap { margin-top: 14px; }
-    .bar { height: 7px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
-    .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #e86a33, #38bdf8); transition: width 0.2s; }
-    .status { font-size: 11px; color: #94a3b8; margin-top: 6px; }
-    .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-  </style>
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="card" data-tauri-drag-region>
-    <div>
-      <div class="header">
-        <div class="brand">
-          <div>
-            <h1 class="title" id="modeTitle">Install Navera</h1>
-            <div class="sub">Native Rust File Explorer &amp; Liquid Glass Shell</div>
+  <div class="frame">
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="tb-brand">
+        <img src="./assets/logo.png" alt="Navera" />
+        <span>NAVERA</span>
+      </div>
+      <div class="tb-right">
+        <button class="lang-pill" id="btnLang">فارسی</button>
+        <button class="win-btn" id="btnMin">&#x2013;</button>
+        <button class="win-btn close" id="btnClose">&#x2715;</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="left-col">
+        <div style="display:flex;flex-direction:column;align-items:center;">
+          <div class="logo-stage idle" id="logoStage">
+            <svg class="ring-svg" viewBox="0 0 196 196">
+              <defs>
+                <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#D946EF"/>
+                  <stop offset="50%" stop-color="#8B5CF6"/>
+                  <stop offset="100%" stop-color="#00E5E5"/>
+                </linearGradient>
+              </defs>
+              <circle class="ring-bg" cx="98" cy="98" r="90"/>
+              <circle class="ring-fg" id="ringProgress" cx="98" cy="98" r="90"/>
+            </svg>
+            <img class="logo-img" src="./assets/logo.png" alt="Navera" />
+            <div class="done-tick">&#x2713;</div>
           </div>
+          <div class="brand-name">NAVERA</div>
+          <p class="brand-sub" id="brandSub">Fast. Native. Liquid Glass Shell.</p>
         </div>
-        <span class="badge" id="verBadge">v0.1.0</span>
-      </div>
-
-      <div class="field" id="pathSection">
-        <div class="section-label">Installation Folder</div>
-        <div class="row">
-          <input id="dirInput" type="text" value="C:\Users\You\AppData\Local\Programs\Navera" />
-          <button class="btn-ghost" id="browseBtn">Browse</button>
+        <div class="left-footer">
+          <span id="footerVer">v0.1.0</span>
+          <span id="footerArch">x64 • Per-User</span>
         </div>
-      </div>
+      </section>
 
-      <div class="field" id="installModeSection">
-        <div class="section-label">How would you like to use Navera?</div>
-        <div class="mode-grid">
-          <label class="mode-opt active" id="optStandalone">
-            <div class="mode-opt-head">
-              <input type="radio" name="installMode" value="standalone" checked />
-              <span>Standalone App</span>
+      <section class="right-col">
+        <div class="right-body">
+          <span class="badge" id="statusBadge">SETUP</span>
+          <h1 id="mainTitle">Install Navera</h1>
+          <p class="desc" id="mainDesc"></p>
+
+          <div id="installForm">
+            <div class="card">
+              <div style="font-size:12.5px;color:var(--muted);" id="lblDir">Install Folder</div>
+              <div class="path-row">
+                <input class="path-input" id="inputDir" type="text" />
+                <button class="btn btn-secondary" style="height:36px;padding:0 14px;" id="btnBrowse">Browse</button>
+              </div>
+              <div class="disk-meta">
+                <span id="lblNeeded"></span>
+                <span id="lblFree"></span>
+              </div>
             </div>
-            <div class="mode-opt-desc">
-              Install as a separate app alongside Windows File Explorer.
+
+            <div class="card">
+              <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px;" id="lblModeTitle">Integration Mode</div>
+              <div class="mode-list">
+                <label class="mode-card active" id="modeStandaloneCard">
+                  <input type="radio" name="installMode" value="standalone" checked />
+                  <div class="mode-text">
+                    <div class="mode-title" id="lblModeStandalone">Standalone App</div>
+                    <div class="mode-desc" id="lblModeStandaloneDesc">Install as a separate app alongside Windows File Explorer.</div>
+                  </div>
+                </label>
+                <label class="mode-card" id="modeExplorerCard">
+                  <input type="radio" name="installMode" value="replace_explorer" />
+                  <div class="mode-text">
+                    <div class="mode-title" id="lblModeExplorer">Replace File Explorer (Win+E)</div>
+                    <div class="mode-desc" id="lblModeExplorerDesc">Intercept folder opening &amp; Win+E via reversible HKCU override.</div>
+                  </div>
+                </label>
+                <label class="mode-card" id="modeShellCard">
+                  <input type="radio" name="installMode" value="full_shell" />
+                  <div class="mode-text">
+                    <div class="mode-title" id="lblModeShell">Full Shell Replacement + Services</div>
+                    <div class="mode-desc" id="lblModeShellDesc">WinRust-style Winlogon Shell replacement &amp; WSearch optimization with automatic backup &amp; restore.</div>
+                  </div>
+                </label>
+              </div>
+              <div id="wsearchRow" class="wsearch-opt hidden">
+                <label class="chk">
+                  <input type="checkbox" id="chkDisableWSearch" checked />
+                  <span id="lblDisableWSearch">Pause Windows Search (WSearch) service to save RAM (restored on uninstall)</span>
+                </label>
+              </div>
             </div>
-          </label>
-          <label class="mode-opt" id="optReplace">
-            <div class="mode-opt-head">
-              <input type="radio" name="installMode" value="replace" />
-              <span>Replace File Explorer</span>
+
+            <div class="card checks">
+              <label class="chk"><input type="checkbox" id="chkStartMenu" checked /><span id="lblStartMenu">Start Menu shortcut</span></label>
+              <label class="chk"><input type="checkbox" id="chkDesktop" checked /><span id="lblDesktop">Desktop shortcut</span></label>
+              <label class="chk"><input type="checkbox" id="chkAutostart" /><span id="lblAutostart">Start with Windows</span></label>
+              <label class="chk"><input type="checkbox" id="chkLaunch" checked /><span id="lblLaunch">Open Navera when done</span></label>
             </div>
-            <div class="mode-opt-desc">
-              Set Navera as default Explorer (Win+E). Safe HKCU override, reversible anytime.
+          </div>
+
+          <div id="uninstallForm" class="card hidden">
+            <label class="chk">
+              <input type="checkbox" id="chkRemoveData" />
+              <span id="lblRemoveData">Also remove my settings and local app data</span>
+            </label>
+            <p class="restore-note" id="lblRestoreNote">Windows Shell, File Explorer, and WSearch service will be restored automatically from backup.</p>
+          </div>
+
+          <div id="progressArea" class="card hidden">
+            <div style="display:flex;justify-content:space-between;font-size:13px;">
+              <span id="progStep">Preparing...</span>
+              <span id="progPct">0%</span>
             </div>
-          </label>
+            <div class="progress-track"><div class="progress-fill" id="progFill"></div></div>
+          </div>
+
+          <div id="errorBox" class="error-box hidden"></div>
         </div>
-      </div>
 
-      <div class="checks" id="installChecks">
-        <label><input type="checkbox" id="chkDesktop" checked /> Create Desktop shortcut</label>
-        <label><input type="checkbox" id="chkStart" checked /> Add to Windows Start Menu</label>
-        <label><input type="checkbox" id="chkLaunch" checked /> Launch Navera after installation</label>
-      </div>
-
-      <div class="checks" id="uninstallChecks" style="display:none;">
-        <label><input type="checkbox" id="chkRemoveSettings" /> Also remove saved themes &amp; Liquid Glass settings</label>
-        <div style="font-size:11px;color:#94a3b8;margin-top:4px;">Default Windows File Explorer will be automatically restored if replaced.</div>
-      </div>
-
-      <div class="progress-wrap">
-        <div class="bar"><div class="bar-fill" id="barFill"></div></div>
-        <div class="status" id="statusText">Ready to begin.</div>
-      </div>
-    </div>
-
-    <div class="footer">
-      <button class="btn-ghost" id="closeBtn">Close</button>
-      <button class="btn-primary" id="actionBtn">Install Navera</button>
+        <div class="actions" id="actionsBar"></div>
+      </section>
     </div>
   </div>
-
-  <script>
-    const invoke = window.__TAURI__?.core?.invoke;
-    const listen = window.__TAURI__?.event?.listen;
-    let mode = 'install';
-    let replaceFileExplorer = false;
-
-    const optStandalone = document.getElementById('optStandalone');
-    const optReplace = document.getElementById('optReplace');
-
-    function syncModeCards() {
-      optStandalone.classList.toggle('active', !replaceFileExplorer);
-      optReplace.classList.toggle('active', replaceFileExplorer);
-    }
-
-    document.querySelectorAll('input[name="installMode"]').forEach((radio) => {
-      radio.addEventListener('change', (e) => {
-        replaceFileExplorer = e.target.value === 'replace';
-        syncModeCards();
-      });
-    });
-
-    async function init() {
-      if (!invoke) return;
-      const ctx = await invoke('get_setup_context');
-      mode = ctx.mode;
-      document.getElementById('verBadge').textContent = 'v' + ctx.version;
-      document.getElementById('dirInput').value = ctx.defaultDir;
-      if (mode === 'uninstall') {
-        document.getElementById('modeTitle').textContent = 'Uninstall Navera';
-        document.getElementById('installModeSection').style.display = 'none';
-        document.getElementById('installChecks').style.display = 'none';
-        document.getElementById('uninstallChecks').style.display = 'flex';
-        const btn = document.getElementById('actionBtn');
-        btn.textContent = 'Uninstall';
-        btn.className = 'btn-danger';
-      } else if (mode === 'update') {
-        document.getElementById('modeTitle').textContent = 'Update / Repair Navera';
-        document.getElementById('actionBtn').textContent = 'Update Now';
-      }
-      if (listen) {
-        listen('setup-progress', (e) => {
-          document.getElementById('barFill').style.width = e.payload.percent + '%';
-          document.getElementById('statusText').textContent = e.payload.step;
-        });
-      }
-    }
-
-    document.getElementById('browseBtn').addEventListener('click', async () => {
-      if (!invoke) return;
-      const picked = await invoke('pick_install_dir');
-      if (picked) document.getElementById('dirInput').value = picked;
-    });
-
-    document.getElementById('actionBtn').addEventListener('click', async () => {
-      if (!invoke) return;
-      const actionBtn = document.getElementById('actionBtn');
-      actionBtn.disabled = true;
-      const installDir = document.getElementById('dirInput').value;
-      try {
-        if (mode === 'uninstall') {
-          await invoke('start_uninstall', {
-            opts: { installDir, removeUserSettings: document.getElementById('chkRemoveSettings').checked }
-          });
-        } else {
-          await invoke('start_install', {
-            opts: {
-              installDir,
-              createDesktopShortcut: document.getElementById('chkDesktop').checked,
-              createStartMenuShortcut: document.getElementById('chkStart').checked,
-              replaceFileExplorer,
-              launchAfterInstall: document.getElementById('chkLaunch').checked
-            }
-          });
-        }
-      } catch (err) {
-        document.getElementById('statusText').textContent = 'Error: ' + err;
-        actionBtn.disabled = false;
-      }
-    });
-
-    document.getElementById('closeBtn').addEventListener('click', () => window.close());
-    init();
-  </script>
+  <script type="module" src="./setup.js"></script>
 </body>
 </html>

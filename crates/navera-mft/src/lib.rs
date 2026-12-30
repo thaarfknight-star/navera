@@ -1,6 +1,7 @@
 mod ntfs_usn;
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
 use walkdir::WalkDir;
@@ -14,6 +15,15 @@ pub struct IndexedEntry {
     pub parent: String,
     pub is_dir: bool,
     pub size_bytes: u64,
+}
+
+/// Compact low-RAM internal entry: parent directory path is interned once in `MftIndex::dirs`
+/// instead of duplicating full paths & lowercased strings for every file (~5x–8x less RAM).
+struct CompactEntry {
+    name: Box<str>,
+    parent_id: u32,
+    is_dir: bool,
+    size_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,8 +46,10 @@ pub struct SearchResponse {
 }
 
 pub struct MftIndex {
-    entries: Vec<IndexedEntry>,
-    excludes: Vec<String>,
+    dirs: Vec<Box<str>>,
+    dir_lookup: HashMap<Box<str>, u32>,
+    entries: Vec<CompactEntry>,
+    excludes: Vec<&'static str>,
     source: String,
     volumes: Vec<String>,
     last_elapsed_ms: f64,
@@ -46,14 +58,16 @@ pub struct MftIndex {
 impl Default for MftIndex {
     fn default() -> Self {
         Self {
+            dirs: Vec::new(),
+            dir_lookup: HashMap::new(),
             entries: Vec::new(),
             excludes: vec![
-                "node_modules".into(),
-                "target".into(),
-                ".git".into(),
-                "$Recycle.Bin".into(),
-                "System Volume Information".into(),
-                "WinSxS".into(),
+                "node_modules",
+                "target",
+                ".git",
+                "$Recycle.Bin",
+                "System Volume Information",
+                "WinSxS",
             ],
             source: "empty".into(),
             volumes: Vec::new(),
@@ -63,6 +77,50 @@ impl Default for MftIndex {
 }
 
 impl MftIndex {
+    fn intern_dir(&mut self, parent: &str) -> u32 {
+        if let Some(&id) = self.dir_lookup.get(parent) {
+            return id;
+        }
+        let id = self.dirs.len() as u32;
+        let boxed: Box<str> = parent.into();
+        self.dirs.push(boxed.clone());
+        self.dir_lookup.insert(boxed, id);
+        id
+    }
+
+    fn push_entry(&mut self, name: String, parent: &str, is_dir: bool, size_bytes: u64) {
+        let parent_id = self.intern_dir(parent);
+        self.entries.push(CompactEntry {
+            name: name.into_boxed_str(),
+            parent_id,
+            is_dir,
+            size_bytes,
+        });
+    }
+
+    fn materialize(&self, e: &CompactEntry) -> IndexedEntry {
+        let parent = self
+            .dirs
+            .get(e.parent_id as usize)
+            .map(|s| s.as_ref())
+            .unwrap_or("");
+        let path = if parent.is_empty() {
+            e.name.to_string()
+        } else if parent.ends_with('\\') || parent.ends_with('/') {
+            format!("{parent}{}", e.name)
+        } else {
+            format!("{parent}\\{}", e.name)
+        };
+        IndexedEntry {
+            name_lower: e.name.to_lowercase(),
+            name: e.name.to_string(),
+            path,
+            parent: parent.to_string(),
+            is_dir: e.is_dir,
+            size_bytes: e.size_bytes,
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -82,9 +140,21 @@ impl MftIndex {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.entries.shrink_to_fit();
+        self.dirs.clear();
+        self.dirs.shrink_to_fit();
+        self.dir_lookup.clear();
+        self.dir_lookup.shrink_to_fit();
         self.volumes.clear();
         self.source = "empty".into();
         self.last_elapsed_ms = 0.0;
+    }
+
+    pub fn shrink_to_fit(&mut self) {
+        self.entries.shrink_to_fit();
+        self.dirs.shrink_to_fit();
+        self.dir_lookup.clear();
+        self.dir_lookup.shrink_to_fit();
     }
 
     /// Indexes a Windows drive letter via raw NTFS MFT/USN Journal when elevated,
@@ -93,7 +163,9 @@ impl MftIndex {
         let upper = drive_letter.to_ascii_uppercase();
         if let Ok(mft_entries) = ntfs_usn::enumerate_ntfs_volume(upper, max_entries) {
             let count = mft_entries.len();
-            self.entries.extend(mft_entries);
+            for item in mft_entries {
+                self.push_entry(item.name, &item.parent, item.is_dir, item.size_bytes);
+            }
             let vol = format!("{upper}:");
             if !self.volumes.contains(&vol) {
                 self.volumes.push(vol);
@@ -110,7 +182,7 @@ impl MftIndex {
         (count, false)
     }
 
-    /// Rebuilds the entire index across the provided Windows drive letters.
+    /// Rebuilds the entire index across the provided Windows drive letters and frees temporary lookup RAM.
     pub fn index_all_drives(&mut self, drive_letters: &[char], max_per_drive: usize) -> IndexStats {
         let start = Instant::now();
         self.clear();
@@ -126,6 +198,8 @@ impl MftIndex {
             }
         }
 
+        self.shrink_to_fit();
+
         self.source = match (mft_hits, walk_hits) {
             (0, 0) => "empty".into(),
             (_, 0) => "ntfs-mft".into(),
@@ -140,7 +214,7 @@ impl MftIndex {
         let start = Instant::now();
         let mut added = 0usize;
         let walker = WalkDir::new(root)
-            .max_depth(6)
+            .max_depth(5)
             .into_iter()
             .filter_entry(|e| {
                 let name = e.file_name().to_string_lossy();
@@ -160,18 +234,13 @@ impl MftIndex {
                 .parent()
                 .map(|x| x.to_string_lossy().to_string())
                 .unwrap_or_default();
-            let size_bytes = entry
-                .metadata()
-                .map(|m| if m.is_dir() { 0 } else { m.len() })
-                .unwrap_or(0);
-            self.entries.push(IndexedEntry {
-                name_lower: name.to_lowercase(),
-                name,
-                path: p.to_string_lossy().to_string(),
-                parent,
-                is_dir: entry.file_type().is_dir(),
-                size_bytes,
-            });
+            let is_dir = entry.file_type().is_dir();
+            let size_bytes = if is_dir {
+                0
+            } else {
+                entry.metadata().map(|m| m.len()).unwrap_or(0)
+            };
+            self.push_entry(name, &parent, is_dir, size_bytes);
             added += 1;
         }
         if self.source == "empty" && added > 0 {
@@ -213,44 +282,55 @@ impl MftIndex {
         }
 
         let joined = tokens.join(" ");
-        let mut scored: Vec<(u8, &IndexedEntry)> = self
+        let mut scored: Vec<(u8, usize)> = self
             .entries
             .iter()
-            .filter_map(|e| {
+            .enumerate()
+            .filter_map(|(idx, e)| {
+                let name_lower = e.name.to_lowercase();
                 if let Some(ref ext) = ext_filter {
-                    if e.is_dir || !e.name_lower.ends_with(ext) {
+                    if e.is_dir || !name_lower.ends_with(ext) {
                         return None;
                     }
                 }
                 if tokens.is_empty() {
-                    return Some((2, e));
+                    return Some((2, idx));
                 }
-                if e.name_lower == joined {
-                    return Some((0, e));
+                if name_lower == joined {
+                    return Some((0, idx));
                 }
-                if e.name_lower.starts_with(&joined) {
-                    return Some((1, e));
+                if name_lower.starts_with(&joined) {
+                    return Some((1, idx));
                 }
-                if tokens.iter().all(|t| e.name_lower.contains(t)) {
-                    return Some((2, e));
+                if tokens.iter().all(|t| name_lower.contains(t)) {
+                    return Some((2, idx));
                 }
-                let path_lower = e.path.to_lowercase();
-                if tokens.iter().all(|t| path_lower.contains(t)) {
-                    return Some((3, e));
+                let parent_lower = self
+                    .dirs
+                    .get(e.parent_id as usize)
+                    .map(|s| s.to_lowercase())
+                    .unwrap_or_default();
+                if tokens
+                    .iter()
+                    .all(|t| name_lower.contains(t) || parent_lower.contains(t))
+                {
+                    return Some((3, idx));
                 }
                 None
             })
             .collect();
 
         scored.sort_by(|a, b| {
+            let ea = &self.entries[a.1];
+            let eb = &self.entries[b.1];
             a.0.cmp(&b.0)
-                .then_with(|| b.1.is_dir.cmp(&a.1.is_dir))
-                .then_with(|| a.1.name_lower.cmp(&b.1.name_lower))
+                .then_with(|| eb.is_dir.cmp(&ea.is_dir))
+                .then_with(|| ea.name.len().cmp(&eb.name.len()))
         });
         let matches = scored
             .into_iter()
             .take(limit)
-            .map(|(_, e)| e.clone())
+            .map(|(_, idx)| self.materialize(&self.entries[idx]))
             .collect();
 
         SearchResponse {
