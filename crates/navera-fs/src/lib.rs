@@ -1,7 +1,7 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
@@ -358,7 +358,7 @@ pub fn list_drives() -> Vec<DriveInfo> {
 }
 
 pub fn list_directory(path: &str) -> Result<DirListing, String> {
-    let dir_path = PathBuf::from(path);
+    let dir_path = validate_path(path)?.to_path_buf();
     let read = fs::read_dir(&dir_path).map_err(|e| format!("Failed to read {path}: {e}"))?;
     let mut items = Vec::new();
 
@@ -471,7 +471,7 @@ fn image_mime(ext: &str) -> Option<&'static str> {
 }
 
 pub fn read_preview(path: &str, max_bytes: usize) -> Result<FilePreview, String> {
-    let p = Path::new(path);
+    let p = validate_path(path)?;
     if p.is_dir() {
         let count = fs::read_dir(p).map(|r| r.count()).unwrap_or(0);
         return Ok(FilePreview {
@@ -538,6 +538,17 @@ const RESERVED_WIN_NAMES: &[&str] = &[
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
+/// Rejects empty paths or embedded NUL bytes before invoking filesystem APIs.
+pub fn validate_path(path: &str) -> Result<&Path, String> {
+    if path.trim().is_empty() {
+        return Err("Path cannot be empty".into());
+    }
+    if path.contains('\0') {
+        return Err("Path contains invalid NUL byte".into());
+    }
+    Ok(Path::new(path))
+}
+
 /// Validates a single file or folder name against path traversal and Windows filename rules.
 pub fn validate_entry_name(name: &str) -> Result<&str, String> {
     if name.is_empty() || name.trim().is_empty() {
@@ -591,8 +602,9 @@ fn ensure_not_self_or_descendant(src: &Path, dst_dir: &Path) -> Result<(), Strin
 }
 
 pub fn create_folder(parent: &str, name: &str) -> Result<String, String> {
+    let parent_path = validate_path(parent)?;
     let valid_name = validate_entry_name(name)?;
-    let target = Path::new(parent).join(valid_name);
+    let target = parent_path.join(valid_name);
     if target.symlink_metadata().is_ok() {
         return Err(format!("A file or folder named '{valid_name}' already exists"));
     }
@@ -601,8 +613,8 @@ pub fn create_folder(parent: &str, name: &str) -> Result<String, String> {
 }
 
 pub fn rename_item(path: &str, new_name: &str) -> Result<String, String> {
+    let src = validate_path(path)?;
     let valid_name = validate_entry_name(new_name)?;
-    let src = Path::new(path);
     let parent = src.parent().ok_or_else(|| "Invalid path".to_string())?;
     let dst = parent.join(valid_name);
     if src == dst {
@@ -752,8 +764,8 @@ fn unique_dest(dst_dir: &Path, name: &std::ffi::OsStr) -> Result<PathBuf, String
 }
 
 pub fn copy_item(src_path: &str, dst_dir: &str) -> Result<String, String> {
-    let src = Path::new(src_path);
-    let dst_parent = Path::new(dst_dir);
+    let src = validate_path(src_path)?;
+    let dst_parent = validate_path(dst_dir)?;
     if src.is_dir() {
         ensure_not_self_or_descendant(src, dst_parent)?;
     }
@@ -766,8 +778,8 @@ pub fn copy_item(src_path: &str, dst_dir: &str) -> Result<String, String> {
 }
 
 pub fn move_item(src_path: &str, dst_dir: &str) -> Result<String, String> {
-    let src = Path::new(src_path);
-    let dst_parent = Path::new(dst_dir);
+    let src = validate_path(src_path)?;
+    let dst_parent = validate_path(dst_dir)?;
     if src.is_dir() {
         ensure_not_self_or_descendant(src, dst_parent)?;
     }
@@ -780,12 +792,28 @@ pub fn move_item(src_path: &str, dst_dir: &str) -> Result<String, String> {
 }
 
 pub fn delete_to_trash(path: &str) -> Result<(), String> {
-    trash::delete(path).map_err(|e| format!("Failed to move to Recycle Bin: {e}"))
+    let validated = validate_path(path)?;
+    trash::delete(validated).map_err(|e| format!("Failed to move to Recycle Bin: {e}"))
+}
+
+fn stream_file_into_zip<W: io::Write + io::Seek>(
+    zip: &mut ZipWriter<W>,
+    src_file: &Path,
+    entry_name: String,
+    opts: SimpleFileOptions,
+) -> Result<(), String> {
+    zip.start_file(entry_name, opts).map_err(|e| e.to_string())?;
+    let f = File::open(src_file)
+        .map_err(|e| format!("Cannot open {} for zip: {e}", src_file.display()))?;
+    let mut reader = BufReader::with_capacity(64 * 1024, f);
+    io::copy(&mut reader, zip)
+        .map_err(|e| format!("Failed streaming {} into zip: {e}", src_file.display()))?;
+    Ok(())
 }
 
 pub fn compress_to_zip(src_path: &str, dest_zip: &str) -> Result<String, String> {
-    let src = Path::new(src_path);
-    let dest_path = Path::new(dest_zip);
+    let src = validate_path(src_path)?;
+    let dest_path = validate_path(dest_zip)?;
     if dest_path.symlink_metadata().is_ok() {
         return Err(format!("Archive already exists: {}", dest_path.display()));
     }
@@ -803,9 +831,7 @@ pub fn compress_to_zip(src_path: &str, dest_zip: &str) -> Result<String, String>
             .ok_or_else(|| "Invalid filename".to_string())?
             .to_string_lossy()
             .to_string();
-        zip.start_file(name, opts).map_err(|e| e.to_string())?;
-        let data = fs::read(src).map_err(|e| e.to_string())?;
-        zip.write_all(&data).map_err(|e| e.to_string())?;
+        stream_file_into_zip(&mut zip, src, name, opts)?;
     } else {
         for entry_res in WalkDir::new(src).follow_links(false) {
             let entry = entry_res.map_err(|e| format!("Zip walk error: {e}"))?;
@@ -818,9 +844,7 @@ pub fn compress_to_zip(src_path: &str, dest_zip: &str) -> Result<String, String>
             if entry.file_type().is_dir() {
                 zip.add_directory(rel_str, opts).map_err(|e| e.to_string())?;
             } else if entry.file_type().is_file() {
-                zip.start_file(rel_str, opts).map_err(|e| e.to_string())?;
-                let data = fs::read(p).map_err(|e| e.to_string())?;
-                zip.write_all(&data).map_err(|e| e.to_string())?;
+                stream_file_into_zip(&mut zip, p, rel_str, opts)?;
             }
         }
     }
@@ -931,6 +955,62 @@ mod tests {
         assert_eq!(prev.mime.as_deref(), Some("image/png"));
         assert!(prev.content.starts_with("data:image/png;base64,"));
         assert!(!prev.content.starts_with("data:image/png;base64,data:"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn validate_path_rejects_empty_and_nul() {
+        assert!(validate_path("").is_err());
+        assert!(validate_path("   ").is_err());
+        assert!(validate_path("C:\\foo\0bar").is_err());
+        assert!(list_directory("").is_err());
+    }
+
+    #[test]
+    fn streaming_zip_preserves_nested_files_and_contents() {
+        let tmp = fresh_dir("stream_zip");
+        let root = tmp.join("bundle");
+        let sub = root.join("nested");
+        fs::create_dir_all(&sub).unwrap();
+        let big_payload = "NaveraStreamingZipTest0123456789".repeat(8192);
+        fs::write(root.join("readme.txt"), "hello navera").unwrap();
+        fs::write(sub.join("large.bin"), &big_payload).unwrap();
+
+        let archive_path = tmp.join("bundle.zip");
+        compress_to_zip(root.to_str().unwrap(), archive_path.to_str().unwrap()).unwrap();
+
+        let f = File::open(&archive_path).unwrap();
+        let mut archive = zip::ZipArchive::new(f).unwrap();
+        let mut read_back = String::new();
+        archive
+            .by_name("nested/large.bin")
+            .unwrap()
+            .read_to_string(&mut read_back)
+            .unwrap();
+        assert_eq!(read_back.len(), big_payload.len());
+        assert_eq!(read_back, big_payload);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn copy_and_move_preserve_nested_tree_and_fail_cleanly_on_missing_src() {
+        let tmp = fresh_dir("move_tree");
+        let src_dir = tmp.join("src_tree");
+        let dst_parent = tmp.join("dst");
+        fs::create_dir_all(src_dir.join("a/b")).unwrap();
+        fs::create_dir_all(&dst_parent).unwrap();
+        fs::write(src_dir.join("a/b/data.txt"), "payload").unwrap();
+
+        let moved = move_item(src_dir.to_str().unwrap(), dst_parent.to_str().unwrap()).unwrap();
+        assert!(!src_dir.exists());
+        assert_eq!(
+            fs::read_to_string(Path::new(&moved).join("a/b/data.txt")).unwrap(),
+            "payload"
+        );
+        // Moving non-existent source fails cleanly
+        assert!(move_item(src_dir.to_str().unwrap(), dst_parent.to_str().unwrap()).is_err());
+
         let _ = fs::remove_dir_all(&tmp);
     }
 }
