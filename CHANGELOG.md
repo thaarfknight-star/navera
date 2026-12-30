@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-30
 
 ### Security & Data Safety (Phase 1)
 - **Manifest-Only Uninstall & Safe Install Paths**: `navera-installer-core` now records every installed file in `install-manifest.json` and removes only manifest-tracked files on uninstall; blocks drive roots, system directories, and user profile roots, and nests into a `Navera` subfolder when a non-empty folder is chosen.
