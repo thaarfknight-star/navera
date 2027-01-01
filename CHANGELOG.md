@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.2] - 2026-12-31
+
+### Removed
+- **Liquid Glass Theme Removed**: Completely removed the `liquid` theme across backend config, Settings, main Explorer, Navera Bar, and Quick Launcher. **Carbon Rust** is now the default theme alongside **Arctic Light**, and legacy configs with `theme: "liquid"` automatically migrate to `carbon`.
+
+### Fixed & Improved
+- **Zero Square Window Border (Native Windows 11 Rounded Corners)**: Switched frameless windows to `transparent: false` + `shadow: true`, removed outer CSS padding (`p-0`), and applied native Win32 `DwmSetWindowAttribute` (`DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND` and `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE`) so corners clip smoothly in hardware with no square halo.
+- **Instant Drive Detection on Startup**: Parallelized `list_drives()` across all logical drive letters with a 600ms timeout for network drives (`DRIVE_REMOTE`) so local drives appear within milliseconds and slow/offline network shares never block startup.
+- **Live Parallel All-Drive Search**: Replaced sequential drive scanning with parallel per-drive streaming workers (`MftIndex::scan_volume_streaming`, 2,500-entry live batches) across all local, removable, and mapped network drives. Search results now populate immediately and refresh live while indexing continues (up to 80 matches per query).
+- **Sleek Themed Scrollbars**: Replaced the default white system scrollbar with slim custom scrollbars matching Carbon Rust and Arctic Light.
+- **Full Release Notes on GitHub Tags & Releases**: Added `scripts/extract_release_notes.py` and updated the release workflow so every GitHub Release & Tag carries the complete changelog.
+
 ## [0.2.1] - 2026-12-30
 
 ### Changed & Fixed
