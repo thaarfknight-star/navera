@@ -249,8 +249,8 @@ export default function App() {
 
   // Apply live CSS variables for all 3 themes with guaranteed readable contrast
   useEffect(() => {
-    const theme = config.theme;
-    const p: SurfacePrefs = config[theme];
+    const theme: ThemeName = config.theme === 'light' ? 'light' : 'carbon';
+    const p: SurfacePrefs = config[theme] ?? DEFAULT_CONFIG[theme];
     const root = document.documentElement;
     root.setAttribute('data-theme', theme);
 
@@ -259,15 +259,12 @@ export default function App() {
     let frostBg: string;
     let panelBg: string;
 
-    if (theme === 'liquid') {
-      frostBg = `rgba(255, 255, 255, ${+(frostFrac * 0.28).toFixed(3)})`;
-      panelBg = `rgba(255, 255, 255, ${+(frostFrac * 0.1).toFixed(3)})`;
-    } else if (theme === 'carbon') {
-      frostBg = `rgba(15, 18, 25, ${+frostFrac.toFixed(3)})`;
-      panelBg = `rgba(11, 14, 20, ${+(frostFrac * 0.82).toFixed(3)})`;
+    if (theme === 'carbon') {
+      frostBg = `rgba(15, 18, 25, ${+Math.max(0.96, frostFrac).toFixed(3)})`;
+      panelBg = `rgba(11, 14, 20, ${+Math.max(0.92, frostFrac * 0.92).toFixed(3)})`;
     } else {
-      frostBg = `rgba(255, 255, 255, ${+frostFrac.toFixed(3)})`;
-      panelBg = `rgba(244, 247, 251, ${+(frostFrac * 0.86).toFixed(3)})`;
+      frostBg = `rgba(255, 255, 255, ${+Math.max(0.96, frostFrac).toFixed(3)})`;
+      panelBg = `rgba(244, 247, 251, ${+Math.max(0.94, frostFrac * 0.94).toFixed(3)})`;
     }
 
     const sat = (1.35 + (p.refraction / 40) * 0.55).toFixed(2);
@@ -731,7 +728,7 @@ export default function App() {
         .catch(() => {});
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [showSearch, searchQuery]);
+  }, [showSearch, searchQuery, indexStats?.totalIndexed]);
 
   const scheduleSaveConfig = useCallback((next: NaveraConfig) => {
     if (saveConfigTimer.current) window.clearTimeout(saveConfigTimer.current);
@@ -849,7 +846,7 @@ export default function App() {
     }
   };
 
-  const activePrefs = config[config.theme];
+  const activePrefs = config[config.theme === 'light' ? 'light' : 'carbon'] ?? DEFAULT_CONFIG.carbon;
   const isCut = (item: FileEntry) =>
     clipboard?.mode === 'cut' && clipboard.items.some((c) => c.path === item.path);
 
@@ -865,16 +862,16 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-screen p-2 flex flex-col relative select-none bg-transparent">
+    <div className="h-screen w-screen p-0 flex flex-col relative select-none">
       {/* Native frameless window edge & corner resize handles */}
-      <div className="fixed top-0 left-3 right-3 h-2 z-50 cursor-ns-resize" onMouseDown={() => winStartResize('n')} />
-      <div className="fixed bottom-0 left-3 right-3 h-2 z-50 cursor-ns-resize" onMouseDown={() => winStartResize('s')} />
-      <div className="fixed top-3 bottom-3 left-0 w-2 z-50 cursor-ew-resize" onMouseDown={() => winStartResize('w')} />
-      <div className="fixed top-3 bottom-3 right-0 w-2 z-50 cursor-ew-resize" onMouseDown={() => winStartResize('e')} />
-      <div className="fixed top-0 left-0 w-3.5 h-3.5 z-50 cursor-nwse-resize" onMouseDown={() => winStartResize('nw')} />
-      <div className="fixed top-0 right-0 w-3.5 h-3.5 z-50 cursor-nesw-resize" onMouseDown={() => winStartResize('ne')} />
-      <div className="fixed bottom-0 left-0 w-3.5 h-3.5 z-50 cursor-nesw-resize" onMouseDown={() => winStartResize('sw')} />
-      <div className="fixed bottom-0 right-0 w-3.5 h-3.5 z-50 cursor-nwse-resize" onMouseDown={() => winStartResize('se')} />
+      <div className="fixed top-0 left-3 right-3 h-1.5 z-50 cursor-ns-resize" onMouseDown={() => winStartResize('n')} />
+      <div className="fixed bottom-0 left-3 right-3 h-1.5 z-50 cursor-ns-resize" onMouseDown={() => winStartResize('s')} />
+      <div className="fixed top-3 bottom-3 left-0 w-1.5 z-50 cursor-ew-resize" onMouseDown={() => winStartResize('w')} />
+      <div className="fixed top-3 bottom-3 right-0 w-1.5 z-50 cursor-ew-resize" onMouseDown={() => winStartResize('e')} />
+      <div className="fixed top-0 left-0 w-3 h-3 z-50 cursor-nwse-resize" onMouseDown={() => winStartResize('nw')} />
+      <div className="fixed top-0 right-0 w-3 h-3 z-50 cursor-nesw-resize" onMouseDown={() => winStartResize('ne')} />
+      <div className="fixed bottom-0 left-0 w-3 h-3 z-50 cursor-nesw-resize" onMouseDown={() => winStartResize('sw')} />
+      <div className="fixed bottom-0 right-0 w-3 h-3 z-50 cursor-nwse-resize" onMouseDown={() => winStartResize('se')} />
 
       <main className="win-shell flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* Titlebar & Tabs */}

@@ -8,7 +8,8 @@ use navera_fs::{
 };
 use navera_mft::{IndexStats, MftIndex, SearchResponse};
 use navera_win32::{
-    enable_shell_replacement, get_integration_status, get_shell_status, load_config,
+    apply_native_rounded_corners, enable_shell_replacement, get_integration_status,
+    get_shell_status, load_config,
     open_in_terminal, open_native, parse_initial_dir_arg, restore_windows_shell, save_config,
     set_context_menu_enabled, set_default_explorer_enabled, show_properties,
     start_global_hotkey_listener, NaveraConfig, ShellReplacementStatus,
@@ -31,6 +32,19 @@ struct AppState {
     hotkey_status: Arc<Mutex<String>>,
 }
 
+fn apply_win_frame(win: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        if let Ok(hwnd) = win.hwnd() {
+            apply_native_rounded_corners(hwnd.0 as isize);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = win;
+    }
+}
+
 /// Ensures the main Explorer window exists, is unminimized, visible, and focused.
 fn ensure_main_window(app: &AppHandle) {
     if let Some(main_win) = app.get_webview_window("main") {
@@ -44,13 +58,14 @@ fn ensure_main_window(app: &AppHandle) {
         .inner_size(1240.0, 780.0)
         .min_inner_size(820.0, 540.0)
         .decorations(false)
-        .transparent(true)
-        .shadow(false)
+        .transparent(false)
+        .shadow(true)
         .resizable(true)
         .drag_and_drop(false)
         .center()
         .build()
     {
+        apply_win_frame(&win);
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -71,14 +86,15 @@ fn toggle_launcher_window(app: &AppHandle) {
     .title("Navera Quick Search")
     .inner_size(680.0, 480.0)
     .decorations(false)
-    .transparent(true)
-    .shadow(false)
+    .transparent(false)
+    .shadow(true)
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(false)
     .center()
     .build()
     {
+        apply_win_frame(&win);
         let _ = win.show();
         let _ = win.set_focus();
         let _ = app.emit("navera-launcher-shown", ());
@@ -99,13 +115,14 @@ fn open_bar_window(app: &AppHandle) -> bool {
     .inner_size(720.0, 48.0)
     .position(320.0, 10.0)
     .decorations(false)
-    .transparent(true)
-    .shadow(false)
+    .transparent(false)
+    .shadow(true)
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(false)
     .build()
     {
+        apply_win_frame(&win);
         let _ = win.show();
         let _ = app.emit("navera-bar-shown", ());
         return true;
@@ -121,22 +138,22 @@ fn collect_drive_letters() -> Vec<char> {
         .collect()
 }
 
-/// Indexes every detected local, removable, and mapped network drive incrementally,
-/// merging each drive into the live index and notifying the UI right away.
+/// Indexes every detected local, removable, and mapped network drive in parallel,
+/// streaming batches into the live search index so files across all drives become searchable immediately.
 fn index_all_drives_incremental(shared_index: &Arc<Mutex<MftIndex>>, app: &AppHandle) -> IndexStats {
+    let started = Instant::now();
     if let Ok(mut guard) = shared_index.lock() {
         guard.clear();
     }
     let letters = collect_drive_letters();
     if letters.is_empty() {
-        let started = Instant::now();
         let mut temp = MftIndex::default();
         temp.index_directory(Path::new("/"), 0);
         temp.shrink_to_fit();
         let elapsed = started.elapsed().as_secs_f64() * 1000.0;
         if let Ok(mut guard) = shared_index.lock() {
             guard.merge_from(&temp, false, elapsed);
-            guard.shrink_to_fit();
+            guard.mark_scan_complete(elapsed);
             let stats = guard.stats();
             let _ = app.emit("navera-index-ready", stats.clone());
             return stats;
@@ -144,29 +161,67 @@ fn index_all_drives_incremental(shared_index: &Arc<Mutex<MftIndex>>, app: &AppHa
         return temp.stats();
     }
 
-    let mut latest_stats = IndexStats {
-        total_indexed: 0,
-        source: "empty".into(),
-        is_complete: false,
-        status_note: "Indexing drives...".into(),
-        volumes: Vec::new(),
-        last_elapsed_ms: 0.0,
-    };
+    let last_emit = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
+    let mut handles = Vec::with_capacity(letters.len());
 
     for ch in letters {
-        let started = Instant::now();
-        let mut vol_idx = MftIndex::default();
-        let (_count, used_mft) = vol_idx.index_volume(ch, 0);
-        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
-        if let Ok(mut guard) = shared_index.lock() {
-            guard.merge_from(&vol_idx, used_mft, elapsed);
-            guard.shrink_to_fit();
-            latest_stats = guard.stats();
-        }
-        let _ = app.emit("navera-index-ready", latest_stats.clone());
+        let idx_ref = Arc::clone(shared_index);
+        let app_ref = app.clone();
+        let emit_ref = Arc::clone(&last_emit);
+        handles.push(std::thread::spawn(move || {
+            MftIndex::scan_volume_streaming(ch, 2500, |batch, vol, used_mft| {
+                let maybe_stats = if let Ok(mut guard) = idx_ref.lock() {
+                    guard.push_stream_batch(&batch, vol, used_mft);
+                    let should_emit = emit_ref
+                        .lock()
+                        .map(|mut ts| {
+                            if ts.elapsed() >= Duration::from_millis(350) {
+                                *ts = Instant::now();
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .unwrap_or(false);
+                    if should_emit {
+                        Some(guard.stats())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(stats) = maybe_stats {
+                    let _ = app_ref.emit("navera-index-ready", stats);
+                }
+            });
+            // Emit once each drive finishes
+            if let Ok(guard) = idx_ref.lock() {
+                let _ = app_ref.emit("navera-index-ready", guard.stats());
+            }
+        }));
     }
 
-    latest_stats
+    for h in handles {
+        let _ = h.join();
+    }
+
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    let final_stats = if let Ok(mut guard) = shared_index.lock() {
+        guard.mark_scan_complete(elapsed);
+        guard.stats()
+    } else {
+        IndexStats {
+            total_indexed: 0,
+            source: "empty".into(),
+            is_complete: true,
+            status_note: "Index completed.".into(),
+            volumes: Vec::new(),
+            last_elapsed_ms: elapsed,
+        }
+    };
+    let _ = app.emit("navera-index-ready", final_stats.clone());
+    final_stats
 }
 
 #[tauri::command]
@@ -424,7 +479,7 @@ async fn cmd_search(state: State<'_, AppState>, query: String) -> Result<SearchR
     let index = Arc::clone(&state.index);
     tauri::async_runtime::spawn_blocking(move || {
         let idx = index.lock().map_err(|e| e.to_string())?;
-        Ok(idx.query(&query, 32))
+        Ok(idx.query(&query, 80))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -587,6 +642,9 @@ pub fn run() {
             _ => {}
         })
         .setup(move |app| {
+            if let Some(main_win) = app.get_webview_window("main") {
+                apply_win_frame(&main_win);
+            }
             if shell_mode {
                 let _ = open_bar_window(app.handle());
             }
@@ -613,7 +671,7 @@ pub fn run() {
             // Start incremental indexing across all local, removable, and network drives
             let bg_handle = app.handle().clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(300));
+                std::thread::sleep(Duration::from_millis(100));
                 let _ = index_all_drives_incremental(&startup_index, &bg_handle);
             });
 

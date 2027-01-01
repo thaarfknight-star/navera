@@ -16,8 +16,8 @@ import {
 import type { IndexStats, NaveraConfig, SearchMatch, SearchResponse, SurfacePrefs } from './types';
 
 function applySurfaceTheme(config: NaveraConfig) {
-  const t = config.theme;
-  const p: SurfacePrefs = config[t];
+  const t = config.theme === 'light' ? 'light' : 'carbon';
+  const p: SurfacePrefs = config[t] ?? DEFAULT_CONFIG[t];
   const root = document.documentElement;
   root.setAttribute('data-theme', t);
 
@@ -26,15 +26,12 @@ function applySurfaceTheme(config: NaveraConfig) {
   let frostBg: string;
   let panelBg: string;
 
-  if (t === 'liquid') {
-    frostBg = `rgba(255, 255, 255, ${+(frostFrac * 0.28).toFixed(3)})`;
-    panelBg = `rgba(255, 255, 255, ${+(frostFrac * 0.1).toFixed(3)})`;
-  } else if (t === 'carbon') {
-    frostBg = `rgba(15, 18, 25, ${+frostFrac.toFixed(3)})`;
-    panelBg = `rgba(11, 14, 20, ${+(frostFrac * 0.82).toFixed(3)})`;
+  if (t === 'carbon') {
+    frostBg = `rgba(15, 18, 25, ${+Math.max(0.95, frostFrac).toFixed(3)})`;
+    panelBg = `rgba(11, 14, 20, ${+Math.max(0.92, frostFrac * 0.92).toFixed(3)})`;
   } else {
-    frostBg = `rgba(255, 255, 255, ${+frostFrac.toFixed(3)})`;
-    panelBg = `rgba(244, 247, 251, ${+(frostFrac * 0.86).toFixed(3)})`;
+    frostBg = `rgba(255, 255, 255, ${+Math.max(0.96, frostFrac).toFixed(3)})`;
+    panelBg = `rgba(244, 247, 251, ${+Math.max(0.94, frostFrac * 0.94).toFixed(3)})`;
   }
 
   const sat = (1.35 + (p.refraction / 40) * 0.55).toFixed(2);
@@ -125,7 +122,7 @@ export default function LauncherApp() {
         .catch(() => {});
     }, 100);
     return () => window.clearTimeout(timer);
-  }, [query]);
+  }, [query, stats?.totalIndexed]);
 
   const matches: SearchMatch[] = resp?.matches ?? [];
 
@@ -159,10 +156,10 @@ export default function LauncherApp() {
     }
   };
 
-  const activePrefs = config[config.theme];
+  const activePrefs = config[config.theme === 'light' ? 'light' : 'carbon'] ?? DEFAULT_CONFIG.carbon;
 
   return (
-    <div className="h-screen w-screen p-2 flex flex-col select-none bg-transparent" onKeyDown={handleKeyDown}>
+    <div className="h-screen w-screen p-0 flex flex-col select-none" onKeyDown={handleKeyDown}>
       <svg width="0" height="0" style={{ position: 'absolute', pointerEvents: 'none' }} aria-hidden="true">
         <defs>
           <filter id="lg-filter" x="-10%" y="-10%" width="120%" height="120%" colorInterpolationFilters="sRGB">
@@ -173,7 +170,7 @@ export default function LauncherApp() {
         </defs>
       </svg>
 
-      <div className="glass-modal flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div className="win-shell flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* Search Header */}
         <div className="flex items-center gap-2.5 px-4 py-3.5" style={{ borderBottom: '1px solid var(--border)' }} data-tauri-drag-region>
           <Zap className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />

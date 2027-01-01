@@ -197,6 +197,100 @@ impl MftIndex {
         self.dir_lookup.shrink_to_fit();
     }
 
+    /// Appends a live streaming batch of entries from a worker thread into this index.
+    pub fn push_stream_batch(
+        &mut self,
+        batch: &[(String, String, bool, u64)],
+        volume: &str,
+        used_mft: bool,
+    ) {
+        for (name, parent, is_dir, size_bytes) in batch {
+            self.push_entry(name.clone(), parent, *is_dir, *size_bytes);
+        }
+        if !volume.is_empty() && !self.volumes.iter().any(|v| v == volume) {
+            self.volumes.push(volume.to_string());
+        }
+        self.source = match (self.source.as_str(), used_mft) {
+            ("empty", true) => "ntfs-mft".into(),
+            ("empty", false) => "walk-fallback".into(),
+            ("ntfs-mft", false) | ("walk-fallback", true) => "mixed".into(),
+            (existing, _) => existing.into(),
+        };
+        self.status_note = match self.source.as_str() {
+            "ntfs-mft" => "Direct NTFS MFT index.".into(),
+            "mixed" => "NTFS MFT + full local & network folder scan.".into(),
+            "walk-fallback" => "Full folder scan across all local & network drives.".into(),
+            _ => "Indexing drives...".into(),
+        };
+    }
+
+    pub fn mark_scan_complete(&mut self, elapsed_ms: f64) {
+        self.is_complete = true;
+        self.last_elapsed_ms = elapsed_ms;
+        self.shrink_to_fit();
+    }
+
+    /// Streams all files and folders from a Windows drive (NTFS MFT when elevated,
+    /// full WalkDir fallback for non-elevated & network drives) in live batches.
+    pub fn scan_volume_streaming<F>(drive_letter: char, batch_size: usize, mut on_batch: F)
+    where
+        F: FnMut(Vec<(String, String, bool, u64)>, &str, bool),
+    {
+        let upper = drive_letter.to_ascii_uppercase();
+        let vol = format!("{upper}:");
+        let chunk = batch_size.max(500);
+
+        if let Ok(mft_entries) = ntfs_usn::enumerate_ntfs_volume(upper, 0) {
+            let mut batch = Vec::with_capacity(chunk);
+            for item in mft_entries {
+                batch.push((item.name, item.parent, item.is_dir, item.size_bytes));
+                if batch.len() >= chunk {
+                    on_batch(std::mem::replace(&mut batch, Vec::with_capacity(chunk)), &vol, true);
+                }
+            }
+            if !batch.is_empty() {
+                on_batch(batch, &vol, true);
+            }
+            return;
+        }
+
+        let root_str = format!("{upper}:\\");
+        let excludes = ["$Recycle.Bin", "System Volume Information"];
+        let walker = WalkDir::new(Path::new(&root_str))
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(move |e| {
+                let name = e.file_name().to_string_lossy();
+                !excludes.iter().any(|ex| ex.eq_ignore_ascii_case(&name))
+            });
+
+        let mut batch = Vec::with_capacity(chunk);
+        for entry in walker.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let parent = entry
+                .path()
+                .parent()
+                .map(|x| x.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let is_dir = entry.file_type().is_dir();
+            let size_bytes = if is_dir {
+                0
+            } else {
+                entry.metadata().map(|m| m.len()).unwrap_or(0)
+            };
+            batch.push((name, parent, is_dir, size_bytes));
+            if batch.len() >= chunk {
+                on_batch(std::mem::replace(&mut batch, Vec::with_capacity(chunk)), &vol, false);
+            }
+        }
+        if !batch.is_empty() {
+            on_batch(batch, &vol, false);
+        }
+    }
+
     /// Appends all entries from a single-volume index into this index and updates metadata.
     pub fn merge_from(&mut self, other: &MftIndex, used_mft: bool, elapsed_ms: f64) {
         for e in &other.entries {

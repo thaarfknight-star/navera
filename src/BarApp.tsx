@@ -13,8 +13,8 @@ import {
 import type { NaveraConfig, SpecialFolder, SurfacePrefs } from './types';
 
 function applySurfaceTheme(config: NaveraConfig) {
-  const t = config.theme;
-  const p: SurfacePrefs = config[t];
+  const t = config.theme === 'light' ? 'light' : 'carbon';
+  const p: SurfacePrefs = config[t] ?? DEFAULT_CONFIG[t];
   const root = document.documentElement;
   root.setAttribute('data-theme', t);
 
@@ -22,12 +22,10 @@ function applySurfaceTheme(config: NaveraConfig) {
   const bezelFrac = p.bezel / 100;
   let frostBg: string;
 
-  if (t === 'liquid') {
-    frostBg = `rgba(255, 255, 255, ${+(frostFrac * 0.28).toFixed(3)})`;
-  } else if (t === 'carbon') {
-    frostBg = `rgba(15, 18, 25, ${+frostFrac.toFixed(3)})`;
+  if (t === 'carbon') {
+    frostBg = `rgba(15, 18, 25, ${+Math.max(0.92, frostFrac).toFixed(3)})`;
   } else {
-    frostBg = `rgba(255, 255, 255, ${+frostFrac.toFixed(3)})`;
+    frostBg = `rgba(255, 255, 255, ${+Math.max(0.94, frostFrac).toFixed(3)})`;
   }
 
   const sat = (1.35 + (p.refraction / 40) * 0.55).toFixed(2);
@@ -88,9 +86,9 @@ export default function BarApp() {
   };
 
   return (
-    <div className="h-screen w-screen px-2 py-1 flex items-center select-none bg-transparent">
+    <div className="h-screen w-screen p-0 flex items-center select-none">
       <div
-        className="glass-modal w-full h-full px-3 flex items-center justify-between gap-2 text-xs"
+        className="win-shell w-full h-full px-3 flex items-center justify-between gap-2 text-xs"
         data-tauri-drag-region
       >
         <div className="flex items-center gap-1.5">

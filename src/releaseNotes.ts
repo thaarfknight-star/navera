@@ -4,9 +4,20 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const CURRENT_VERSION = '0.2.1';
+export const CURRENT_VERSION = '0.2.2';
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '0.2.2',
+    date: '2026-12-31',
+    highlights: [
+      'Removed Liquid Glass theme completely: Carbon Rust is now the default theme alongside Arctic Light, with automatic config migration and sleek themed scrollbars.',
+      'Eliminated the square outer window border on Windows 11 using native DWM hardware rounded corners (DWMWA_WINDOW_CORNER_PREFERENCE) and borderless flush layout.',
+      'Instant startup drive detection: parallelized Windows drive probing with a 600ms timeout for slow/offline network drives.',
+      'Live parallel all-drive search: every local, removable, and mapped network drive indexes simultaneously in 2,500-entry streaming batches with live auto-updating search results.',
+      'Automated full changelog publishing into every GitHub Tag and Release.',
+    ],
+  },
   {
     version: '0.2.1',
     date: '2026-12-30',

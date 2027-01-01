@@ -31,13 +31,12 @@ declare global {
 }
 
 export const DEFAULT_CONFIG: NaveraConfig = {
-  theme: 'liquid',
+  theme: 'carbon',
   replaceExplorer: false,
   ntfsMftIndex: true,
   quietMinimized: true,
-  liquid: { radius: 28, frost: 0, blur: 0, refraction: 14, bezel: 50 },
-  carbon: { radius: 18, frost: 86, blur: 20, refraction: 0, bezel: 25 },
-  light: { radius: 18, frost: 88, blur: 20, refraction: 0, bezel: 22 },
+  carbon: { radius: 12, frost: 100, blur: 0, refraction: 0, bezel: 18 },
+  light: { radius: 12, frost: 100, blur: 0, refraction: 0, bezel: 16 },
 };
 
 const isTauri = () => Boolean(window.__TAURI__?.core?.invoke);
@@ -236,7 +235,16 @@ export async function searchIndex(query: string): Promise<SearchResponse> {
 }
 
 export async function loadConfig(): Promise<NaveraConfig> {
-  if (isTauri()) return tauriInvoke<NaveraConfig>('cmd_load_config');
+  if (isTauri()) {
+    const cfg = await tauriInvoke<NaveraConfig>('cmd_load_config');
+    return {
+      ...DEFAULT_CONFIG,
+      ...cfg,
+      theme: cfg.theme === 'light' ? 'light' : 'carbon',
+      carbon: cfg.carbon ?? DEFAULT_CONFIG.carbon,
+      light: cfg.light ?? DEFAULT_CONFIG.light,
+    };
+  }
   return DEFAULT_CONFIG;
 }
 

@@ -59,8 +59,8 @@ export function SettingsDrawer({
         </button>
       </div>
       <div className="p-4 space-y-4 text-xs overflow-y-auto">
-        <div className="grid grid-cols-3 gap-1.5">
-          {(['carbon', 'liquid', 'light'] as ThemeName[]).map((th) => (
+        <div className="grid grid-cols-2 gap-1.5">
+          {(['carbon', 'light'] as ThemeName[]).map((th) => (
             <button
               key={th}
               onClick={() => onSetTheme(th)}
@@ -70,7 +70,7 @@ export function SettingsDrawer({
                 border: `1px solid ${config.theme === th ? 'var(--accent)' : 'var(--border)'}`,
               }}
             >
-              {th === 'liquid' ? 'Liquid Glass' : th === 'carbon' ? 'Carbon Rust' : 'Arctic Light'}
+              {th === 'carbon' ? 'Carbon Rust' : 'Arctic Light'}
             </button>
           ))}
         </div>

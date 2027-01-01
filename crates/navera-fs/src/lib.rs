@@ -278,6 +278,8 @@ pub fn list_drives() -> Vec<DriveInfo> {
     {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
+        use std::sync::mpsc;
+        use std::time::Duration;
         use windows::core::PCWSTR;
         use windows::Win32::Storage::FileSystem::{
             GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
@@ -287,8 +289,8 @@ pub fn list_drives() -> Vec<DriveInfo> {
         const DRIVE_REMOTE: u32 = 4;
         const DRIVE_RAMDISK: u32 = 6;
 
-        let mut drives = Vec::new();
         let mask = unsafe { GetLogicalDrives() };
+        let mut candidates: Vec<(char, u32)> = Vec::new();
         for i in 0..26u32 {
             if (mask & (1 << i)) != 0 {
                 let letter = (b'A' + i as u8) as char;
@@ -298,13 +300,23 @@ pub fn list_drives() -> Vec<DriveInfo> {
                     .chain(std::iter::once(0))
                     .collect();
                 let dtype = unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) };
-                let supported_type = matches!(
-                    dtype,
-                    DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_REMOTE | DRIVE_RAMDISK
-                );
-                if !supported_type {
-                    continue;
+                if matches!(dtype, DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_REMOTE | DRIVE_RAMDISK) {
+                    candidates.push((letter, dtype));
                 }
+            }
+        }
+
+        // Probe every drive in parallel with a short timeout so slow or offline network drives
+        // never block startup drive detection.
+        let mut receivers = Vec::with_capacity(candidates.len());
+        for (letter, dtype) in candidates {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let root = format!("{letter}:\\");
+                let wide: Vec<u16> = OsStr::new(&root)
+                    .encode_wide()
+                    .chain(std::iter::once(0))
+                    .collect();
                 let mut free_avail = 0u64;
                 let mut total = 0u64;
                 let mut total_free = 0u64;
@@ -317,7 +329,6 @@ pub fn list_drives() -> Vec<DriveInfo> {
                     )
                     .is_ok()
                 };
-                // Network drives (DRIVE_REMOTE) are included even if free-space query fails or returns 0.
                 if (ok && total > 0) || dtype == DRIVE_REMOTE {
                     let mut vol_name = [0u16; 261];
                     let vol_ok = unsafe {
@@ -352,19 +363,49 @@ pub fn list_drives() -> Vec<DriveInfo> {
                     } else {
                         0
                     };
-                    drives.push(DriveInfo {
+                    let _ = tx.send(Some(DriveInfo {
                         letter: format!("{letter}:"),
                         label,
                         path: root,
                         total_bytes: total,
                         free_bytes: total_free,
                         used_percent: pct,
+                    }));
+                } else {
+                    let _ = tx.send(None);
+                }
+            });
+            receivers.push((letter, dtype, rx));
+        }
+
+        let mut drives = Vec::new();
+        for (letter, dtype, rx) in receivers {
+            let timeout = if dtype == DRIVE_REMOTE {
+                Duration::from_millis(600)
+            } else {
+                Duration::from_millis(1200)
+            };
+            match rx.recv_timeout(timeout) {
+                Ok(Some(info)) => drives.push(info),
+                Ok(None) => {}
+                Err(_) if dtype == DRIVE_REMOTE => {
+                    // Include slow/sleeping network drive immediately without blocking UI
+                    drives.push(DriveInfo {
+                        letter: format!("{letter}:"),
+                        label: format!("Network Drive ({letter}:)"),
+                        path: format!("{letter}:\\"),
+                        total_bytes: 0,
+                        free_bytes: 0,
+                        used_percent: 0,
                     });
                 }
+                Err(_) => {}
             }
         }
-        drives
+        drives.sort_by(|a, b| a.letter.cmp(&b.letter));
+        return drives;
     }
+
     #[cfg(not(windows))]
     {
         vec![DriveInfo {
