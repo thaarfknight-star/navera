@@ -1,4 +1,4 @@
-export type ThemeName = 'liquid' | 'carbon' | 'light';
+export type ThemeName = 'carbon' | 'light';
 export type ViewMode = 'list' | 'grid' | 'dual';
 export type SortField = 'name' | 'fileType' | 'sizeBytes' | 'modifiedEpoch';
 export type SortDir = 'asc' | 'desc';
@@ -17,7 +17,6 @@ export interface NaveraConfig {
   ntfsMftIndex: boolean;
   quietMinimized: boolean;
   hotkey?: string;
-  liquid: SurfacePrefs;
   carbon: SurfacePrefs;
   light: SurfacePrefs;
 }

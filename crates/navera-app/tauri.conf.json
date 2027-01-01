@@ -24,8 +24,8 @@
         "minHeight": 540,
         "resizable": true,
         "decorations": false,
-        "transparent": true,
-        "shadow": false,
+        "transparent": false,
+        "shadow": true,
         "center": true,
         "dragDropEnabled": false
       }

@@ -37,7 +37,6 @@ pub struct NaveraConfig {
     pub quiet_minimized: bool,
     #[serde(default = "default_hotkey")]
     pub hotkey: String,
-    pub liquid: SurfacePrefs,
     pub carbon: SurfacePrefs,
     pub light: SurfacePrefs,
 }
@@ -45,14 +44,13 @@ pub struct NaveraConfig {
 impl Default for NaveraConfig {
     fn default() -> Self {
         Self {
-            theme: "liquid".into(),
+            theme: "carbon".into(),
             replace_explorer: false,
             ntfs_mft_index: true,
             quiet_minimized: true,
             hotkey: default_hotkey(),
-            liquid: SurfacePrefs { radius: 28, frost: 0, blur: 0, refraction: 14, bezel: 50 },
-            carbon: SurfacePrefs { radius: 18, frost: 86, blur: 20, refraction: 0, bezel: 25 },
-            light: SurfacePrefs { radius: 18, frost: 88, blur: 20, refraction: 0, bezel: 22 },
+            carbon: SurfacePrefs { radius: 12, frost: 100, blur: 0, refraction: 0, bezel: 18 },
+            light: SurfacePrefs { radius: 12, frost: 100, blur: 0, refraction: 0, bezel: 16 },
         }
     }
 }
@@ -69,10 +67,55 @@ pub fn config_path() -> PathBuf {
 
 pub fn load_config() -> NaveraConfig {
     let p = config_path();
-    fs::read_to_string(p)
+    let mut cfg: NaveraConfig = fs::read_to_string(p)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if cfg.theme != "carbon" && cfg.theme != "light" {
+        cfg.theme = "carbon".into();
+    }
+    cfg
+}
+
+/// Applies native Windows 11 hardware rounded corners (DWMWCP_ROUND) and hides the 1px DWM border
+/// so frameless windows have zero square outer frame artifacts.
+pub fn apply_native_rounded_corners(hwnd_raw: isize) {
+    #[cfg(windows)]
+    {
+        #[link(name = "dwmapi")]
+        extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: isize,
+                dw_attribute: u32,
+                pv_attribute: *const u32,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWCP_ROUND: u32 = 2;
+        const DWMWA_BORDER_COLOR: u32 = 34;
+        const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
+        unsafe {
+            let corner = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd_raw,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corner as *const u32,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let border = DWMWA_COLOR_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd_raw,
+                DWMWA_BORDER_COLOR,
+                &border as *const u32,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd_raw;
+    }
 }
 
 pub fn save_config(cfg: &NaveraConfig) -> Result<(), String> {
